@@ -54,8 +54,10 @@ npm run ios              # open in Xcode, then press Run (needs a Mac)
 | Workflow | When it runs | What it does |
 | --- | --- | --- |
 | `test.yml` | Every push | Runs the tests |
-| `release.yml` | A tag such as `v0.2.0` | Builds Android, Windows, Mac and Linux files and publishes them where the download page links. Run it by hand to build without publishing |
-| `pages.yml` | See the file | Publishes `site/` and the browser version |
+| `release.yml` | By hand (**Actions → Release → Run workflow**), or a tag such as `v0.2.0` | Builds and checks the Android, Windows, Mac and Linux files. A tag also puts them on the Releases page |
+| `pages.yml` | Every push, and after `release.yml` | Publishes `site/`, the browser version and the newest build for each system |
+
+GitHub keeps builds for 90 days, so run `release.yml` again before changing the website after that.
 
 The website needs **Settings → Pages → Source: GitHub Actions**. Downloads only work for other people when the repository is public.
 

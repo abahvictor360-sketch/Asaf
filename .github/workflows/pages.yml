@@ -1,12 +1,16 @@
-# Puts site/ and the browser version of the app on GitHub Pages.
+# Puts site/, the browser version of the app and the newest files from release.yml on GitHub Pages.
 # Turn it on once: Settings > Pages > Source: GitHub Actions. Free accounts need a public repository.
 name: Website
 on:
   push:
     branches: [claude/magical-thompson-dsg5ac, main]
   workflow_dispatch:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 concurrency: { group: pages, cancel-in-progress: true }
@@ -26,6 +30,19 @@ jobs:
         env:
           ASAF_BASE: /${{ github.event.repository.name }}/app/
       - run: mkdir _site && cp -r site/. _site/ && cp -r dist _site/app
+      # The newest build of each system, made in this repository. Without them the old website stays up.
+      - run: |
+          mkdir _site/files
+          for name in Asaf-android Asaf-windows-latest Asaf-ubuntu-latest Asaf-macos-latest; do
+            id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$name&per_page=50" --jq '[.artifacts[] | select(.expired == false and .workflow_run.head_repository_id == .workflow_run.repository_id)] | sort_by(.created_at) | last | .id // empty')
+            if [ -z "$id" ]; then echo "::error::No build of $name. Run the Release workflow first."; exit 1; fi
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/$name.zip"
+            unzip -jq "$RUNNER_TEMP/$name.zip" -d _site/files && rm "$RUNNER_TEMP/$name.zip"
+          done
+          ls -l _site/files
+          for f in $(grep -oE 'files/[A-Za-z0-9._-]+' site/download.html | sort -u); do test -s "_site/$f" || { echo "::error::Missing $f"; exit 1; }; done
+        env:
+          GH_TOKEN: ${{ github.token }}
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with: { path: _site }
