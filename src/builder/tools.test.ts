@@ -19,7 +19,7 @@ function project(files: Files): Project & { now: Files } {
     },
     exec: async () => ({ output: '' }),
     ask: () => {},
-    signal: new AbortController().signal,
+    signal: new AbortController().signal, env: () => ({}), studio: {} as Project['studio'],
     skillNote: '',
   }
   return p

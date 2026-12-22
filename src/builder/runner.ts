@@ -24,9 +24,9 @@ export function connectPreview(frame: HTMLIFrameElement, html: string, on: { log
 }
 
 /** Load the app off screen and tell the model what happened. */
-export async function checkPreview(files: Files): Promise<string> {
+export async function checkPreview(files: Files, env?: Record<string, string>): Promise<string> {
   if (!Object.keys(files).length) return 'The project is empty.'
-  const { html, errors } = await bundle(files)
+  const { html, errors } = await bundle(files, undefined, env)
   const logs: LogLine[] = []
   let text: string | null = null
   if (!errors.length) {

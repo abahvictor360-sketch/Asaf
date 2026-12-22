@@ -77,6 +77,9 @@ const shellEnv = () =>
     }).stdin?.end()
   }))
 
+/** The person's own variables for a project. */
+const own = (vars) => Object.fromEntries(Object.entries(vars ?? {}).filter(([k, v]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k) && typeof v === 'string' && !v.includes('\0')))
+
 const running = new Map()
 function killTree(child) {
   if (child.exitCode !== null || child.signalCode) return
@@ -262,9 +265,9 @@ module.exports = (send) => ({
     if (file === (await fs.realpath(root(id)))) throw new Error('The project folder itself cannot be deleted.')
     await fs.rm(file, { recursive: true, force: true })
   },
-  async exec(id, command, { timeout = 120_000, background = false, key }) {
+  async exec(id, command, { timeout = 120_000, background = false, key, vars }) {
     const cwd = await locate(id, '.')
-    const env = { ...(await shellEnv()), CI: '1', NO_COLOR: '1', GIT_TERMINAL_PROMPT: '0', PAGER: 'cat', GIT_PAGER: 'cat' }
+    const env = { ...(await shellEnv()), ...own(vars), CI: '1', NO_COLOR: '1', GIT_TERMINAL_PROMPT: '0', PAGER: 'cat', GIT_PAGER: 'cat' }
     return WIN
       ? start(cwd, 'cmd.exe', ['/d', '/s', '/c', `"${command}"`], env, { timeout, background, key, windowsVerbatimArguments: true })
       : start(cwd, '/bin/bash', ['-c', command], env, { timeout, background, key }).catch((e) => (e.code === 'ENOENT' ? start(cwd, '/bin/sh', ['-c', command], env, { timeout, background, key }) : Promise.reject(e)))
@@ -284,10 +287,10 @@ module.exports = (send) => ({
     const env = await shellEnv()
     return new Promise((ok) => execFile('git', ['--version'], { env, timeout: 5000 }, (e) => ok(!e)))
   },
-  async terminal(id, cols, rows) {
+  async terminal(id, cols, rows, vars) {
     const pty = require('node-pty')
     const cwd = await locate(id, '.')
-    const env = { ...(await shellEnv()), TERM_PROGRAM: 'Asaf' }
+    const env = { ...(await shellEnv()), ...own(vars), TERM_PROGRAM: 'Asaf' }
     const file = WIN ? 'powershell.exe' : env.SHELL || '/bin/sh'
     const t = pty.spawn(file, WIN ? ['-NoLogo', '-ExecutionPolicy', 'RemoteSigned'] : ['-l'], { name: 'xterm-256color', cols, rows, cwd, env })
     const key = crypto.randomUUID()

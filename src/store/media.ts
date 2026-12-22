@@ -41,7 +41,7 @@ interface MediaState {
   assets: Asset[]
   jobs: Job[]
   load(): Promise<void>
-  run(task: MediaTask, model: MediaModel, prompt: string, inputs: File[], options: Record<string, string>): Promise<void>
+  run(task: MediaTask, model: MediaModel, prompt: string, inputs: File[], options: Record<string, string>, onStart?: (id: string) => void): Promise<void>
   cancel(id: string): void
   dismiss(id: string): void
   retryCheck(id: string): void
@@ -52,6 +52,8 @@ interface MediaState {
 
 const aborts = new Map<string, AbortController>()
 const POLL_MS = 6000
+/** Whoever asked for a job from outside the Create page, waiting for its results. */
+const waiting = new Map<string, (made: Asset[]) => void>()
 
 export const useMedia = create<MediaState>((set, get) => {
   const patchJob = async (id: string, p: Partial<Job>) => {
@@ -71,6 +73,7 @@ export const useMedia = create<MediaState>((set, get) => {
   }
   const finish = async (job: Job, outputs: MediaOutput[]) => {
     const store = await db
+    const made: Asset[] = []
     for (const o of outputs) {
       const id = uid()
       const blob = o.blob ?? (o.url ? await download(o.url) : null)
@@ -78,7 +81,9 @@ export const useMedia = create<MediaState>((set, get) => {
       if (blob) await store.put('blobs', blob, id)
       await store.put('assets', asset)
       set((s) => ({ assets: [asset, ...s.assets] }))
+      made.push(asset)
     }
+    waiting.get(job.id)?.(made)
     await drop(job.id)
   }
   const poll = async (job: Job, signal: AbortSignal) => {
@@ -124,10 +129,11 @@ export const useMedia = create<MediaState>((set, get) => {
         else void patchJob(j.id, { status: 'failed', error: 'Asaf was closed before this finished. Your provider may still have charged for it.' })
       }
     },
-    async run(task, model, prompt, inputs, options) {
+    async run(task, model, prompt, inputs, options, onStart) {
       const job: Job = { id: uid(), task, provider: model.provider, model: model.id, prompt, createdAt: Date.now(), status: 'running' }
       set((s) => ({ jobs: [job, ...s.jobs] }))
       await (await db).put('jobs', job)
+      onStart?.(job.id)
       await guard(job.id, async (signal) => {
         const r = await MEDIA[model.provider].start({ task, model, prompt, inputs, options, signal }, ctxFor(model.provider))
         if ('outputs' in r) return finish(job, r.outputs)
@@ -175,3 +181,32 @@ async function download(url: string): Promise<Blob | null> {
 }
 
 export const loadBlob = async (id: string) => (await db).get('blobs', id)
+
+/** Make one file and hand it back. It is kept in the library as well. */
+export async function makeMedia(task: MediaTask, model: MediaModel, prompt: string, inputs: File[], options: Record<string, string>, signal: AbortSignal): Promise<Blob> {
+  const media = useMedia.getState()
+  let id = ''
+  let made: Asset[] = []
+  const stop = () => media.cancel(id)
+  try {
+    signal.throwIfAborted()
+    signal.addEventListener('abort', stop)
+    await media.run(task, model, prompt, inputs, options, (job) => {
+      id = job
+      waiting.set(job, (x) => (made = x))
+    })
+  } finally {
+    waiting.delete(id)
+    signal.removeEventListener('abort', stop)
+  }
+  signal.throwIfAborted()
+  const failed = useMedia.getState().jobs.find((j) => j.id === id)
+  if (failed) {
+    media.dismiss(id)
+    throw new Error(failed.error ?? 'The service could not make this.')
+  }
+  const file = made.find((a) => a.kind !== 'text' && !a.url)
+  const blob = file && (await loadBlob(file.id))
+  if (!blob) throw new Error(made[0]?.text ? `The service answered with words instead: ${made[0].text.slice(0, 400)}` : 'The file was made, but this device could not download it. It is in the Library as a link.')
+  return blob
+}

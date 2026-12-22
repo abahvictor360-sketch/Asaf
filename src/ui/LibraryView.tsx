@@ -1,4 +1,4 @@
-import { Download, Pencil, Trash2 } from 'lucide-react'
+import { Download, Music, Pencil, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { safeName, saveFile } from '../lib/files'
 import { errorText, extForType } from '../lib/util'
@@ -33,9 +33,9 @@ export function LibraryView() {
   )
 }
 
-export function AssetCard({ a }: { a: Asset }) {
+/** The address to show something from the library with. */
+function useSrc(a: Asset) {
   const [src, setSrc] = useState(a.url)
-  const [error, setError] = useState('')
   useEffect(() => {
     if (a.url || a.kind === 'text') return
     let url = ''
@@ -48,6 +48,18 @@ export function AssetCard({ a }: { a: Asset }) {
       if (url) URL.revokeObjectURL(url)
     }
   }, [a])
+  return src
+}
+
+/** A small, silent look at something in the library. */
+export function AssetPreview({ a }: { a: Asset }) {
+  const src = useSrc(a)
+  return a.kind === 'image' ? <img src={src} alt="" loading="lazy" /> : a.kind === 'video' ? <video src={src} muted playsInline preload="metadata" /> : <span className="hold"><Music size={24} /></span>
+}
+
+export function AssetCard({ a }: { a: Asset }) {
+  const src = useSrc(a)
+  const [error, setError] = useState('')
   const edit: Task | null = a.url ? null : a.kind === 'image' ? 'image-edit' : a.kind === 'video' ? 'studio' : null
   const use = (task: Task) => {
     useEdits.getState().open(null)

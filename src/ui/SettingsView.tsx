@@ -7,7 +7,9 @@ import { isConnected, useSettings } from '../store/settings'
 import { Sheet, Spinner } from './bits'
 import { GithubSheet, useLinked } from './github'
 import { ExtensionsSection } from './Extensions'
+import { OfflineSection } from './OfflineModels'
 import { SkillsSection } from './Skills'
+import { VariablesSection } from './Variables'
 
 const WHERE = {
   ios: 'Keys are kept in the Keychain on this device.',
@@ -45,11 +47,13 @@ export function SettingsView() {
           {!!on.length && <ul className="providers on">{on.map(row)}</ul>}
           <ul className="providers">{off.map(row)}<li><button onClick={() => setAdding(true)}><span><strong>Another service</strong><small>Anything that speaks the OpenAI format, including Ollama and LM Studio</small></span><em className="add"><Plus size={16} /></em></button></li></ul>
         </section>
+        <OfflineSection />
         <section>
           <h2>GitHub</h2>
           <p>Clone your repositories into Build, and push your work back.</p>
           <ul className="providers"><li><button onClick={() => setGithub(true)}><span><strong>GitHub account</strong><small>For private repositories and pushing changes</small></span>{linked ? <em><Check size={16} /> Linked</em> : <em className="add">Link</em>}</button></li></ul>
         </section>
+        <VariablesSection />
         <SkillsSection />
         <ExtensionsSection />
         <section>

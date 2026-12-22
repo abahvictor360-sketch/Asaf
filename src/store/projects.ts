@@ -1,9 +1,14 @@
 import { create } from 'zustand'
 import { askFirst, runLoop, type Ask, type Outcome } from '../agent/loop'
 import { extPrompt, extTools } from '../extensions/extensions'
+import { hideValues } from '../lib/env'
+import { fieldsFor } from '../providers/media'
+import { envFor, saveVars } from '../workspace/env'
+import { makeMedia } from './media'
 import { builderSystem, doing, runTool, TOOLS, type Place } from '../builder/tools'
 import { desk, platform } from '../lib/platform'
 import { errorText, uid } from '../lib/util'
+import type { Studio } from '../builder/media'
 import type { Attachment, ChatMessage, ModelInfo, ToolDef } from '../providers/types'
 import { skillPrompt, skillTools } from '../skills/skills'
 import { appFolder, dropAppFolder } from '../workspace/appfolder'
@@ -12,7 +17,7 @@ import { NeedsPermission, openRef, reconnect, type Folder, type FolderRef } from
 import { openGit, type Git } from '../workspace/git'
 import { runShell, type ShellHost } from '../workspace/shell'
 import { db } from './db'
-import { useSettings } from './settings'
+import { findProvider, mediaModels, useSettings } from './settings'
 
 /** path -> contents. Binary files are stored as data: links. */
 export type Files = Record<string, string>
@@ -32,6 +37,8 @@ export interface Project {
   undo: Changes[]
   /** The person said commands may run without asking. */
   autoRun?: boolean
+  /** The person said pictures and sound may be made without asking. */
+  autoMedia?: boolean
   updatedAt: number
 }
 
@@ -72,6 +79,7 @@ interface Projects {
   shell(id: string): ShellHost
   setLive(id: string, p: Partial<Live>): void
   setAutoRun(id: string, on: boolean): void
+  setAutoMedia(id: string, on: boolean): void
   rename(id: string, name: string): void
   remove(id: string): Promise<void>
 }
@@ -213,7 +221,7 @@ export const useProjects = create<Projects>((set, get) => {
       const stop = () => void desk('kill', key)
       signal.addEventListener('abort', stop)
       try {
-        const r = await desk<{ output: string; code: number | null; timedOut?: boolean; running?: boolean }>('exec', p.folder!.id, command, { timeout: o.background ? 8000 : o.timeout, background: o.background, key })
+        const r = await desk<{ output: string; code: number | null; timedOut?: boolean; running?: boolean }>('exec', p.folder!.id, command, { timeout: o.background ? 8000 : o.timeout, background: o.background, key, vars: envFor(id) })
         const clean = r.output.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07/g, '')
         output = `${clean.length > 40_000 ? `${clean.slice(0, 15_000)}\n… (cut) …\n${clean.slice(-25_000)}` : clean}\n${r.running ? '(still running in the background)' : r.timedOut ? `(stopped after ${o.timeout! / 1000} seconds)` : `(exit code ${r.code})`}`
         bad = !!r.timedOut || !!r.code
@@ -245,6 +253,7 @@ export const useProjects = create<Projects>((set, get) => {
         for (const x of folders) await f.mkdir(x)
       },
       git: () => git(id),
+      env: () => envFor(id),
       reload: () => sync(id),
     })
   }
@@ -266,6 +275,24 @@ export const useProjects = create<Projects>((set, get) => {
     return { ...g, clone: after(g.clone), pull: after(g.pull), checkout: after(g.checkout) }
   }
 
+  const studio = (id: string, signal: AbortSignal): Studio => ({
+    pick(task) {
+      const s = useSettings.getState()
+      const all = mediaModels(s, task)
+      const ref = s.mediaModel[task]
+      const model = all.find((m) => m.id === ref?.id && m.provider === ref.provider) ?? all[0]
+      return model && { model, service: findProvider(model.provider)?.name ?? model.provider, fields: fieldsFor(model, task) }
+    },
+    make: makeMedia,
+    async agree(q, costly) {
+      if (!costly && find(id)?.autoMedia) return true
+      const a = await askFirst((asking) => setLive(id, { asking }), { ...q, ...(costly ? {} : { always: 'Always make pictures and sound here' }) }, signal)
+      if (a === 'always') patch(id, () => ({ autoMedia: true }))
+      return a !== 'no'
+    },
+    attached: () => (find(id)?.messages ?? []).flatMap((m) => (m.role === 'user' && !m.auto ? (m.attachments ?? []) : [])).filter((x) => x.type.startsWith('image/')),
+  })
+
   const work = async (id: string, model: ModelInfo) => {
     const abort = new AbortController()
     set((s) => ({ running: { ...s.running, [id]: abort } }))
@@ -283,8 +310,9 @@ export const useProjects = create<Projects>((set, get) => {
         set: (fn) => patch(id, (x) => ({ messages: fn(x.messages) })),
         activity: (a) => set((s) => ({ activity: { ...s.activity, [id]: a } })),
         doing,
-        run: (call) =>
-          runTool(call, {
+        async run(call) {
+          const vars = envFor(id)
+          const r = await runTool(call, {
             files: () => find(id)?.files ?? {},
             skipped: () => get().live[id]?.skipped ?? {},
             partial: () => !!get().live[id]?.partial,
@@ -292,11 +320,15 @@ export const useProjects = create<Projects>((set, get) => {
               remember(id, find(id)?.files ?? {}, changes)
               await apply(id, changes)
             },
+            env: () => vars,
+            studio: studio(id, abort.signal),
             ask: (asking) => setLive(id, { asking }),
             signal: abort.signal,
             exec: (command, o) => exec(id, command, o, abort.signal),
             skillNote: onComputer(p) ? 'The skill’s files, including any scripts, are in this folder: {dir}. Run scripts from there with run_command.' : 'While run_command works, the skill’s files are in the project at .asaf-skills/{name}/ and disappear afterwards. Run its scripts from the project folder, for example: python .asaf-skills/{name}/scripts/example.py. Only Python and browser-style JavaScript can run.',
-          }),
+          })
+          return { ...r, output: hideValues(r.output, vars) }
+        },
       })
     } catch (e) {
       patch(id, (p) => ({ messages: [...p.messages, { id: uid(), role: 'assistant', text: '', error: errorText(e) }] }))
@@ -411,12 +443,14 @@ export const useProjects = create<Projects>((set, get) => {
     git,
     shell,
     setLive,
+    setAutoMedia: (id, on) => patch(id, () => ({ autoMedia: on })),
     setAutoRun: (id, on) => patch(id, () => ({ autoRun: on })),
     rename: (id, name) => patch(id, () => ({ name })),
     async remove(id) {
       get().running[id]?.abort()
       clearTimeout(saveTimers.get(id))
       const p = find(id)
+      await saveVars(id, {})
       set((s) => ({ list: s.list.filter((x) => x.id !== id), current: s.current === id ? null : s.current }))
       desks.delete(id)
       const store = await db

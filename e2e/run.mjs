@@ -18,6 +18,8 @@ const browser = await chromium.launch()
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' }
 const json = (route, body, status = 200) => route.fulfill({ status, headers: { ...cors, 'content-type': 'application/json' }, body: JSON.stringify(body) })
 const events = (route, list) => route.fulfill({ headers: { ...cors, 'content-type': 'text/event-stream' }, body: list.map((e) => `event: ${e.type ?? 'message'}\ndata: ${JSON.stringify(e)}\n\n`).join('') })
+// GGUF=<a small real model> also chats with it, using the real engine.
+const MODEL = Buffer.concat([Buffer.from('GGUF'), Buffer.alloc(2_000_000, 7)])
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mP8z8BQz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC'
 
 /** Stand-ins for the services, checking what the app sends. */
@@ -47,6 +49,17 @@ async function mock(page, state) {
     if (u.host === 'cdn.jsdelivr.net' && process.env.PYTHON) {
       const file = u.pathname.split('/').at(-1)
       return route.fulfill({ headers: { ...cors, 'content-type': file.endsWith('js') ? 'text/javascript' : file.endsWith('.wasm') ? 'application/wasm' : 'application/octet-stream' }, body: readFileSync(`${process.env.PYTHON}/${file}`) })
+    }
+    if (u.host === 'huggingface.co') {
+      if (u.pathname === '/api/models') return json(route, [{ id: 'maker/tiny-GGUF', downloads: 1234 }])
+      if (u.pathname === '/api/models/maker/tiny-GGUF/tree/main') return json(route, [{ type: 'file', path: 'tiny-Q8_0.gguf', size: MODEL.length * 2 }, { type: 'file', path: 'tiny-Q4_K_M.gguf', size: MODEL.length }, { type: 'file', path: 'README.md', size: 9 }])
+      if (u.pathname.startsWith('/api/models/locked/')) return json(route, { error: 'gated' }, state.hf.push(req.headers().authorization) && 401)
+      if (u.pathname !== '/maker/tiny-GGUF/resolve/main/tiny-Q4_K_M.gguf') return json(route, {}, 404)
+      const exposed = { ...cors, 'access-control-expose-headers': '*', etag: '"tiny"' }
+      const m = /^bytes=(\d+)-(\d*)$/.exec(req.headers().range ?? '')
+      if (!m) return route.fulfill({ headers: { ...exposed, 'content-length': String(MODEL.length) }, body: req.method() === 'HEAD' ? '' : MODEL })
+      const end = Math.min(m[2] ? +m[2] + 1 : MODEL.length, MODEL.length)
+      return route.fulfill({ status: 206, headers: { ...exposed, 'content-range': `bytes ${m[1]}-${end - 1}/${MODEL.length}` }, body: MODEL.subarray(+m[1], end) })
     }
     if (u.host === 'esm.sh') {
       const js = u.pathname.includes('jsx-runtime') ? 'export const jsx=(t,p)=>({t,p}),jsxs=jsx,Fragment=0' : u.pathname.includes('react-dom') ? `const mk=(v)=>v==null||v===false?document.createTextNode(''):typeof v!=='object'?document.createTextNode(v):Array.isArray(v)?(()=>{const f=document.createDocumentFragment();v.forEach(x=>f.append(mk(x)));return f})():typeof v.t==='function'?mk(v.t(v.p)):(()=>{const e=document.createElement(v.t);for(const[k,x]of Object.entries(v.p))if(k==='onClick')e.onclick=x;else if(k==='className')e.className=x;else if(k!=='children')e.setAttribute(k,x);e.append(mk(v.p.children));return e})();export const createRoot=(r)=>({render:(v)=>r.replaceChildren(mk(v))})` : 'export const useState=(x)=>[x,()=>{}];export default {}'
@@ -110,7 +123,7 @@ async function session(name, options, run) {
   page.on('pageerror', (e) => !/'serviceWorker' property.*sandboxed/.test(e.message) && problems.push(e.message))
   page.on('console', (m) => m.type() === 'error' && !/Failed to load resource|boom/.test(m.text()) && problems.push(m.text()))
   page.on('dialog', (d) => d.accept())
-  const state = { anthropic: [], google: [], relayed: [], created: [], script: [], polls: 0 }
+  const state = { anthropic: [], google: [], relayed: [], created: [], hf: [], script: [], polls: 0 }
   await mock(page, state)
   await page.goto(url)
   const shot = async (n) => SHOTS && page.screenshot({ path: `${SHOTS}/${name}-${n}.png` })
@@ -274,6 +287,7 @@ const flows = [
     await page.getByLabel('I want an app that…').fill('A counter')
     await page.getByRole('button', { name: 'Send' }).click()
     await page.getByText('I built a counter that starts at 3.').waitFor()
+    await page.getByRole('group', { name: 'View' }).getByRole('button', { name: 'Preview' }).tap()
     await page.frameLocator('iframe[title="App preview"]').getByText('Count 3').waitFor()
     await shot('build')
     await connect('Google Gemini', 'g')
@@ -471,7 +485,7 @@ const flows = [
     await close()
     // An extension that needs a key.
     await page.getByRole('button', { name: 'Add extension' }).click()
-    await page.getByRole('textbox', { name: 'Name' }).fill('Birds')
+    await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Birds')
     await page.getByRole('textbox', { name: 'Address' }).fill('https://birds.example/mcp')
     await page.getByLabel(/^Key/).fill('wrong')
     await page.getByLabel('Header the key goes in').fill('x-bird')
@@ -596,6 +610,115 @@ const flows = [
   }),
 ]
 flows.push(
+  session('offline-model', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }, async ({ page, state, shot, go }) => {
+    await go('Settings')
+    const mine = page.getByRole('list', { name: 'Your offline models' })
+    const link = page.getByLabel(/Model link/)
+    await page.getByRole('heading', { name: 'Offline models' }).scrollIntoViewIfNeeded()
+    await shot('settings')
+    // Every suggestion shows a link that can be copied.
+    const first = page.getByRole('list', { name: 'Models to try' }).getByRole('listitem').first()
+    assert.match(await first.locator('code').textContent(), /^https:\/\/huggingface\.co\/.+\.gguf$/)
+    await first.getByRole('button', { name: 'Copy' }).waitFor()
+    await link.fill('https://huggingface.co/some/page/blob/main/model.safetensors')
+    await page.getByRole('button', { name: 'Find model' }).tap()
+    await page.getByText(/file ending in \.gguf/).waitFor()
+    // A model that needs signing in says so, and the saved token is then used.
+    await link.fill('https://huggingface.co/locked/model')
+    await page.getByRole('button', { name: 'Find model' }).tap()
+    await page.getByText(/add your token under Environment variables/).waitFor()
+    await page.getByRole('button', { name: /^For every project/ }).tap()
+    await page.getByRole('button', { name: 'Hugging Face token' }).tap()
+    await page.getByLabel('Value').fill('hf_mine')
+    await page.getByRole('button', { name: 'Add', exact: true }).tap()
+    await page.locator('.vars').getByText('HF_TOKEN').waitFor()
+    await page.getByRole('button', { name: 'Close', exact: true }).tap()
+    await page.getByRole('button', { name: 'Find model' }).tap()
+    await page.waitForTimeout(300)
+    assert.deepEqual(state.hf.filter(Boolean), ['Bearer hf_mine'])
+    // Search, choose, download.
+    await link.fill('tiny')
+    await page.getByRole('button', { name: 'Find model' }).tap()
+    await page.getByRole('list', { name: 'Search results' }).getByRole('button', { name: 'Choose' }).tap()
+    await page.getByRole('radio', { name: /Q4_K_M.*recommended/ }).waitFor()
+    await shot('choose')
+    await page.getByRole('button', { name: /^Download \d/ }).tap()
+    await mine.getByText(/Choose it from the model list/).waitFor({ timeout: 60_000 })
+    await shot('ready')
+    await mine.getByRole('button', { name: /^Delete/ }).tap()
+    await mine.waitFor({ state: 'detached' })
+    await page.waitForFunction(async () => { const all = []; const walk = async (d) => { for await (const [n, h] of d) h.kind === 'file' ? all.push(n) : await walk(h) }; await walk(await navigator.storage.getDirectory()); return !all.some((n) => /tiny/.test(n)) })
+    if (!process.env.GGUF) return
+    await page.getByLabel('Model file').setInputFiles(process.env.GGUF)
+    await mine.getByText(/Choose it from the model list/).waitFor({ timeout: 60_000 })
+    await go('Chat')
+    await page.locator('.composer textarea').fill('Write one short sentence about cats.')
+    await page.getByRole('button', { name: 'Send' }).tap()
+    await page.getByRole('button', { name: 'Stop' }).waitFor()
+    await page.getByRole('button', { name: 'Send' }).waitFor({ timeout: 90_000 })
+    const said = await page.locator('.md').last().innerText()
+    console.log('    offline model said:', said.slice(0, 160).replace(/\n/g, ' '))
+    assert.ok(said.length > 5)
+    assert.equal(await page.locator('.err').count(), 0)
+    await shot('chat')
+  }),
+  session('site-media', { viewport: { width: 1280, height: 800 } }, async ({ page, state, shot, go, connect, close }) => {
+    await connect('Anthropic', 'good')
+    await page.locator('.good').waitFor()
+    await close()
+    await go('Build')
+    const send = async (t) => { await page.getByPlaceholder(/I want an app|Ask for a change/).fill(t); await page.getByRole('button', { name: 'Send' }).click() }
+    const results = () => state.anthropic.at(-1).messages.at(-1).content.map((c) => (Array.isArray(c.content) ? c.content.map((x) => x.text).join('') : c.content))
+    const said = (text) => [{ type: 'text', text }]
+    // Without a media key the model learns what is missing.
+    state.script.push([use('a', 'create_media', { kind: 'picture', prompt: 'A warm bakery', path: 'images/hero.webp' })], said('Needs a key.'))
+    await send('A bakery site')
+    await page.getByText('Needs a key.').waitFor()
+    assert.match(results()[0], /add a key in Settings for OpenAI, Google Gemini/)
+    await connect('Google Gemini', 'g')
+    await page.locator('.good').waitFor()
+    await close()
+    await go('Build')
+    const html = '<!doctype html><html><head><style>.bg{background:url(images/hero.png)}</style></head><body><div class="bg" style="height:9px"></div><img id="still" src="images/hero.png" alt="Bakery"><video id="film" src="/videos/intro.mp4" muted></video><div id="app"></div><script type="module">const i=new Image();i.id="made";i.src="./images/hero.png";const d=document.getElementById("app");d.append(i);d.insertAdjacentHTML("beforeend","<img id=late src=/images/hero.png>");i.decode().then(()=>console.log("url "+import.meta.env.VITE_API+" secret "+import.meta.env.SHOP_KEY+" pic "+i.naturalWidth))</script></body></html>'
+    state.script.push([use('b', 'create_media', { kind: 'picture', prompt: 'A warm bakery', path: 'images/hero.png' })], [use('c', 'create_media', { kind: 'video', prompt: 'Bread rising', path: 'videos/intro.mp4', from: 'images/hero.png' })], [use('d', 'write_file', { path: 'index.html', content: html }), use('e', 'list_variables', {})], [use('f', 'check_preview', {}), use('g', 'run_command', { command: 'echo key=$SHOP_KEY; node -e "console.log(process.env.VITE_API)"' })], said('The site is ready.'))
+    // Variables: added by hand and in bulk, hidden from the model.
+    await page.getByRole('button', { name: 'Environment variables' }).click()
+    await page.getByLabel('Name', { exact: true }).fill('SHOP_KEY')
+    await page.getByLabel('Value').fill('sk-very-secret')
+    await page.getByRole('button', { name: 'Add', exact: true }).click()
+    await page.getByRole('button', { name: 'Paste several' }).click()
+    await page.getByLabel(/One NAME=value/).fill('# address\nVITE_API="https://api.example"\n')
+    await page.getByRole('button', { name: 'Add all' }).click()
+    await page.getByText(/show this one to visitors/).waitFor()
+    await shot('variables')
+    await close()
+    await send('Add real pictures')
+    await page.getByText('Make this picture?').waitFor()
+    await shot('ask')
+    await page.getByRole('button', { name: 'Always make pictures and sound here' }).click()
+    await page.getByText('Make this video?').waitFor()
+    await page.getByRole('button', { name: 'Make it' }).click()
+    await page.getByText('The site is ready.').waitFor({ timeout: 30_000 })
+    const [preview, run] = results()
+    // The pretend video is not a real one.
+    assert.match(preview, /^1 error\(s\):\nCould not load the project’s own video file/)
+    assert.match(preview, /url https:\/\/api\.example secret undefined pic 10/)
+    assert.match(run, /key=\[SHOP_KEY hidden\]\s+https:\/\/api\.example/)
+    const sent = JSON.stringify(state.anthropic)
+    assert.ok(!sent.includes('sk-very-secret') && !sent.includes(PNG))
+    assert.match(sent, /SHOP_KEY\\nVITE_API/)
+    const frame = page.frameLocator('iframe[title="App preview"]')
+    for (const id of ['still', 'made', 'late']) assert.equal(await frame.locator(`#${id}`).evaluate((i) => i.decode().then(() => i.naturalWidth)), 10, id)
+    assert.match(await frame.locator('#film').getAttribute('src'), /^(data:video|blob:)/)
+    assert.match(await frame.locator('.bg').evaluate((e) => getComputedStyle(e).backgroundImage), /^url\("data:image/)
+    // From the library into the project.
+    await page.getByRole('group', { name: 'View' }).getByRole('button', { name: 'Code' }).click()
+    await page.getByRole('button', { name: 'Add from your library' }).click()
+    await shot('library')
+    await page.locator('.picks button').last().click()
+    await page.locator('.edit img').waitFor()
+    await shot('code')
+  }),
   session('offline', { serviceWorkers: 'allow', viewport: { width: 1024, height: 768 } }, async ({ page, go }) => {
     await page.evaluate(() => navigator.serviceWorker.ready)
     await page.reload()

@@ -5,7 +5,7 @@ import { connectPreview, PREVIEW_ALLOW, SANDBOX, type LogLine } from '../builder
 import type { Files } from '../store/projects'
 import { Spinner } from './bits'
 
-export function Preview({ files, busy, server, onServer, onLogs }: { files: Files; busy: boolean; server?: string; onServer(url?: string): void; onLogs(fn: (l: LogLine[]) => LogLine[]): void }) {
+export function Preview({ files, env, busy, server, onServer, onLogs }: { files: Files; env: string; busy: boolean; server?: string; onServer(url?: string): void; onLogs(fn: (l: LogLine[]) => LogLine[]): void }) {
   const frame = useRef<HTMLIFrameElement>(null)
   const [page, setPage] = useState<string>()
   const [run, setRun] = useState(0)
@@ -19,7 +19,7 @@ export function Preview({ files, busy, server, onServer, onLogs }: { files: File
     let dead = false
     // While the builder is writing, wait for a pause so half-finished files do not flash errors.
     const t = setTimeout(async () => {
-      const { html, errors } = await bundle(files, page)
+      const { html, errors } = await bundle(files, page, JSON.parse(env))
       if (dead || !frame.current) return
       onLogs(() => errors.map((text) => ({ level: 'error', text })))
       off = connectPreview(frame.current, html, { log: (l) => onLogs((x) => (x.length < 200 ? [...x, l] : x)), navigate: setPage })
@@ -29,7 +29,7 @@ export function Preview({ files, busy, server, onServer, onLogs }: { files: File
       clearTimeout(t)
       off()
     }
-  }, [files, page, run, busy, page0, server, onLogs])
+  }, [files, env, page, run, busy, page0, server, onLogs])
 
   return (
     <div className="preview" data-full={full || undefined}>

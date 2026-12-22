@@ -6,6 +6,7 @@ import { CornerDownLeft, RotateCcw, Square } from 'lucide-react'
 import { useEffect, useReducer, useRef, useState } from 'react'
 import { desk, platform } from '../lib/platform'
 import { errorText } from '../lib/util'
+import { envFor } from '../workspace/env'
 import { serverIn, useProjects, type Project } from '../store/projects'
 import { promptFor, runShell } from '../workspace/shell'
 
@@ -33,7 +34,7 @@ function startSession(id: string, folder: string): Session {
   const fit = new FitAddon()
   term.loadAddon(fit)
   term.loadAddon(new WebLinksAddon((_e, uri) => window.open(uri, '_blank')))
-  const s: Session = { term, fit, el, key: desk<string>('terminal', folder, 80, 24) }
+  const s: Session = { term, fit, el, key: desk<string>('terminal', folder, 80, 24, envFor(id)) }
   let sync: ReturnType<typeof setTimeout>
   let tail = ''
   void s.key.then(

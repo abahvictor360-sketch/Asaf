@@ -17,7 +17,17 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 const script = []
 const PAGE = '<!doctype html><html><head></head><body><h1>Hello desktop</h1><p id="r"></p><script>const out=[];try{out.push(String(!!parent.asafDesktop))}catch{out.push("parent blocked")}out.push(String(!!window.asafDesktop));fetch("asaf://app/__relay?url=https://example.com",{headers:{"x-asaf-relay":"1"}}).then(()=>out.push("relay open"),()=>out.push("relay blocked")).then(()=>{document.getElementById("r").textContent=out.join(",")})</script></body></html>'
 
+// GGUF=<a small real model> also downloads and chats with it, using the real engine.
+const MODEL = process.env.GGUF ? readFileSync(process.env.GGUF) : Buffer.concat([Buffer.from('GGUF'), Buffer.alloc(3_000_000, 7)])
+const ranges = []
 const api = createServer(async (req, res) => {
+  if (req.url === '/files/tiny-model.gguf') {
+    const m = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '')
+    ranges.push(req.headers.range)
+    const [from, to] = m ? [+m[1], Math.min(m[2] ? +m[2] : Infinity, MODEL.length - 1)] : [0, MODEL.length - 1]
+    res.writeHead(m ? 206 : 200, { etag: '"v1"', 'content-length': to - from + 1, ...(m && { 'content-range': `bytes ${from}-${to}/${MODEL.length}` }) })
+    return res.end(req.method === 'HEAD' ? undefined : MODEL.subarray(from, to + 1))
+  }
   let body = ''
   for await (const c of req) body += c
   seen.push({ url: req.url, auth: req.headers.authorization, origin: req.headers.origin, body: body && JSON.parse(body) })
@@ -73,7 +83,7 @@ let { app, page } = await launch()
 try {
   await go(page, 'Settings')
   await page.getByRole('button', { name: /another service/i }).click()
-  await page.getByRole('textbox', { name: 'Name' }).fill('Local')
+  await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Local')
   await page.getByRole('textbox', { name: 'Address' }).fill(`http://127.0.0.1:${api.address().port}/v1`)
   await page.getByLabel(/API key/).last().fill('SECRET-KEY')
   await page.getByRole('button', { name: 'Check and save' }).click()
@@ -131,6 +141,17 @@ try {
   assert.equal(lastTool().split(/\r?\n/)[0], shop)
   assert.match(seen.at(-1).body.messages.filter((m) => m.role === 'tool').at(-2).content, /real-42[\s\S]*exit code 3/)
   await page.locator('.tree').getByText('out.txt').waitFor()
+  // The project's variables reach commands, but their values never reach the model.
+  await page.getByRole('button', { name: 'Environment variables' }).click()
+  await page.getByLabel('Name', { exact: true }).fill('SHOP_KEY')
+  await page.getByLabel('Value').fill('sk-very-secret')
+  await page.getByRole('button', { name: 'Add', exact: true }).click()
+  await page.locator('.vars').getByText('SHOP_KEY').waitFor()
+  await page.getByRole('button', { name: 'Close', exact: true }).click()
+  await ask('Try the key', [['run_command', { command: WIN ? 'echo key=%SHOP_KEY%' : 'echo "key=$SHOP_KEY"' }]], 'Tried.')
+  await page.getByText('Tried.').waitFor()
+  assert.match(lastTool(), /key=\[SHOP_KEY hidden\]/)
+  assert.ok(!JSON.stringify(seen.map((x) => x.body)).includes('sk-very-secret'))
   // A push asks even when commands run freely, and saying no keeps it here.
   await ask('Send it', [['run_command', { command: 'git push origin main' }]], 'Not sent.')
   await asked.getByText('git push').waitFor()
@@ -162,7 +183,7 @@ try {
   await go(page, 'Settings')
   await page.getByRole('button', { name: 'Add extension' }).click()
   await page.getByRole('button', { name: 'On this computer', exact: true }).click()
-  await page.getByRole('textbox', { name: 'Name' }).fill('Local birds')
+  await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Local birds')
   await page.getByRole('textbox', { name: 'Command' }).fill(mcp)
   await page.getByLabel(/^Key/).fill(' tweet')
   await page.getByLabel('Variable the key goes in').fill('BIRD')
@@ -181,6 +202,30 @@ try {
   assert.equal(did[0], 'look_up got {"q":"owl"}tweet')
   assert.equal(did[1].split(/\r?\n/)[0].toLowerCase(), realpathSync.native(homedir()).toLowerCase())
   assert.deepEqual(await app.evaluate(() => globalThis.boxes), ['Let this extension run on this computer?', 'Let Asaf do tasks in your home folder?'])
+  // A model from a link, running on this computer.
+  await go(page, 'Settings')
+  await page.getByLabel(/Model link/).fill(`http://127.0.0.1:${api.address().port}/files/tiny-model.gguf`)
+  await page.getByRole('button', { name: 'Find model' }).click()
+  await page.getByRole('button', { name: /^Download/ }).last().click()
+  await page.getByRole('list', { name: 'Your offline models' }).getByText(/Choose it from the model list/).waitFor({ timeout: 60_000 })
+  if (process.env.GGUF) {
+    assert.ok(new Set(ranges).size > 2, 'large files download in parts')
+    await go(page, 'Chat')
+    await page.locator('main').getByRole('button', { name: 'New chat', exact: true }).click()
+    await page.locator('.composer .pick').click()
+    await page.locator('.model-list').getByText('tiny-model').click()
+    const before = seen.length
+    await page.getByLabel(/Ask anything|Say what to do/).fill('What colour is the sky? One sentence.')
+    const began = Date.now()
+    await page.keyboard.press('Enter')
+    await page.getByText(/On this device/).first().waitFor({ timeout: 60_000 })
+    await page.getByRole('button', { name: 'Send' }).waitFor({ timeout: 60_000 })
+    console.log(`offline model, after ${Math.round((Date.now() - began) / 100) / 10}s: ${(await page.locator('.md').last().innerText()).slice(0, 140)}`)
+    assert.equal(seen.length, before, 'nothing was sent anywhere')
+    assert.equal(await page.locator('.err').count(), 0)
+    console.log('several processor cores:', await page.evaluate(() => typeof SharedArrayBuffer !== 'undefined'))
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/desktop-offline.png` })
+  }
   await wait(1800)
   await app.close()
   await wait(300)

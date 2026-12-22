@@ -17,6 +17,8 @@ export interface ShellHost {
   git(): Promise<Git>
   /** Git changed the project's files itself. */
   reload(): Promise<void>
+  /** The person's environment variables. */
+  env?(): Record<string, string>
 }
 
 const HOME = '/project'
@@ -85,11 +87,11 @@ export async function runShell(real: ShellHost, command: string, signal?: AbortS
     if (!full.startsWith(HOME + '/')) throw new Error(`${p}: only files in the project can be run`)
     return full.slice(HOME.length + 1)
   }
-  const program = (name: string, run: (args: string[], cwd: string, stdin: string) => Promise<RunResult>) =>
+  const program = (name: string, run: (args: string[], cwd: string, env: Record<string, string>) => Promise<RunResult>) =>
     defineCommand(name, async (args, ctx) => {
       try {
         await flush()
-        const r = await run(args, ctx.cwd, String(ctx.stdin ?? ''))
+        const r = await run(args, ctx.cwd, Object.fromEntries(ctx.env))
         if (r.changes && Object.keys(r.changes).length) {
           await host.apply(r.changes, [])
           await seed()
@@ -100,16 +102,17 @@ export async function runShell(real: ShellHost, command: string, signal?: AbortS
       }
     })
 
-  const python = (args: string[], cwd: string) => {
+  const vars = host.env?.() ?? {}
+  const python = (args: string[], cwd: string, env: Record<string, string>) => {
     if (args[0] === '--version' || args[0] === '-V') return Promise.resolve({ output: 'Python 3 (runs on this device)', code: 0 })
     if (args[0] === '-m' && args[1] === 'pip') return pip(args.slice(2))
     const at = cwd.slice(HOME.length + 1)
-    if (args[0] === '-c') return runPython({ files: host.files(), cwd: at, code: args[1] ?? '', argv: ['-c', ...args.slice(2)] }, signal)
-    if (args[0] === '-m') return runPython({ files: host.files(), cwd: at, module: args[1], argv: args.slice(1) }, signal)
+    if (args[0] === '-c') return runPython({ env, files: host.files(), cwd: at, code: args[1] ?? '', argv: ['-c', ...args.slice(2)] }, signal)
+    if (args[0] === '-m') return runPython({ env, files: host.files(), cwd: at, module: args[1], argv: args.slice(1) }, signal)
     if (!args[0]) throw new Error('give it a file to run, for example: python main.py')
     const path = local(cwd, args[0])
     if (!(path in host.files())) throw new Error(`can't open file '${args[0]}'`)
-    return runPython({ files: host.files(), cwd: at, file: path, argv: args }, signal)
+    return runPython({ env, files: host.files(), cwd: at, file: path, argv: args }, signal)
   }
   const pip = (args: string[]) => {
     if (args[0] !== 'install') throw new Error('only "pip install <name>" is available here')
@@ -119,15 +122,15 @@ export async function runShell(real: ShellHost, command: string, signal?: AbortS
     if (!names.length) throw new Error('name a package to install')
     return runPython({ files, cwd: '', install: names, argv: [] }, signal)
   }
-  const node = async (args: string[], cwd: string): Promise<RunResult> => {
+  const node = async (args: string[], cwd: string, env: Record<string, string>): Promise<RunResult> => {
     if (args[0] === '--version' || args[0] === '-v') return { output: 'JavaScript in the browser engine (not Node.js)', code: 0 }
-    if (args[0] === '-e' || args[0] === '-p') return runScript({ ...host.files(), '__asaf_eval.js': args[0] === '-p' ? `console.log(${args[1]})` : (args[1] ?? '') }, '__asaf_eval.js', args.slice(2), signal)
+    if (args[0] === '-e' || args[0] === '-p') return runScript({ ...host.files(), '__asaf_eval.js': args[0] === '-p' ? `console.log(${args[1]})` : (args[1] ?? '') }, '__asaf_eval.js', args.slice(2), signal, env)
     if (!args[0]) throw new Error('give it a file to run, for example: node index.js')
     const path = local(cwd, args[0])
     if (!(path in host.files())) throw new Error(`cannot find ${args[0]}`)
-    return runScript(host.files(), path, args.slice(1), signal)
+    return runScript(host.files(), path, args.slice(1), signal, env)
   }
-  const npm = async (args: string[], cwd: string): Promise<RunResult> => {
+  const npm = async (args: string[], cwd: string, env: Record<string, string>): Promise<RunResult> => {
     const files = host.files()
     const pkg = JSON.parse(files['package.json'] ?? '{"name":"app","version":"1.0.0","dependencies":{}}')
     const [cmd, ...rest] = args
@@ -150,14 +153,14 @@ export async function runShell(real: ShellHost, command: string, signal?: AbortS
     const body = script && pkg.scripts?.[script]
     if (cmd === 'run' && !rest[0]) return { output: Object.entries(pkg.scripts ?? {}).map(([k, v]) => `${k}: ${v}`).join('\n') || 'No scripts in package.json.', code: 0 }
     const direct = /^node\s+(\S+)(.*)$/.exec(body || '')
-    if (direct) return node([direct[1], ...direct[2].split(/\s+/).filter(Boolean)], cwd)
+    if (direct) return node([direct[1], ...direct[2].split(/\s+/).filter(Boolean)], cwd, env)
     throw new Error(body ? `"${body}" needs the desktop app. Here, use the Preview tab to run web apps, or node <file> and python <file>.` : `there is no "${args.join(' ')}" here`)
   }
 
   const bash = new Bash({
     fs,
     cwd: me.cwd,
-    env: { HOME, USER: 'you', TERM: 'dumb' },
+    env: { ...vars, HOME, USER: 'you', TERM: 'dumb' },
     customCommands: [
       defineCommand('git', async (args) => {
         try {

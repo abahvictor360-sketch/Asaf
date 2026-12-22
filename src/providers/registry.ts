@@ -11,7 +11,7 @@ export interface ProviderDef {
   media?: boolean
   /** Accepts calls straight from a web page (CORS). Others go through the relay or native networking. */
   browserOk?: boolean
-  /** Cheap authenticated GET used by "Check key". Defaults to the model list. */
+  /** Cheap authenticated GET used by "Check key": a path, or a whole address. Defaults to the model list. */
   verify?: string
   /** For providers without a model list. */
   staticModels?: string[]
@@ -33,6 +33,7 @@ export const PROVIDERS: ProviderDef[] = [
   { id: 'moonshot', name: 'Moonshot (Kimi)', blurb: 'Kimi models', baseUrl: 'https://api.moonshot.ai/v1', keyUrl: 'https://platform.moonshot.ai/console/api-keys', chat: 'openai' },
   { id: 'zai', name: 'Z.ai (GLM)', blurb: 'GLM models', baseUrl: 'https://api.z.ai/api/paas/v4', keyUrl: 'https://z.ai/manage-apikey/apikey-list', chat: 'openai' },
   { id: 'qwen', name: 'Alibaba Qwen', blurb: 'Qwen models', baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1', keyUrl: 'https://modelstudio.console.alibabacloud.com', chat: 'openai' },
+  { id: 'huggingface', name: 'Hugging Face', blurb: 'Open models run by many companies with one token', baseUrl: 'https://router.huggingface.co/v1', keyUrl: 'https://huggingface.co/settings/tokens', chat: 'openai', browserOk: true, verify: 'https://huggingface.co/api/whoami-v2' },
   { id: 'cerebras', name: 'Cerebras', blurb: 'Very fast open models', baseUrl: 'https://api.cerebras.ai/v1', keyUrl: 'https://cloud.cerebras.ai', chat: 'openai' },
   { id: 'cohere', name: 'Cohere', blurb: 'Command models', baseUrl: 'https://api.cohere.ai/compatibility/v1', keyUrl: 'https://dashboard.cohere.com/api-keys', chat: 'openai' },
   { id: 'elevenlabs', name: 'ElevenLabs', blurb: 'Voices, music, sound effects, audio clean-up', baseUrl: 'https://api.elevenlabs.io', keyUrl: 'https://elevenlabs.io/app/settings/api-keys', media: true, browserOk: true, verify: '/v1/models' },
@@ -40,6 +41,9 @@ export const PROVIDERS: ProviderDef[] = [
   { id: 'fal', name: 'fal', blurb: 'Hundreds of image, video and audio models', baseUrl: 'https://queue.fal.run', keyUrl: 'https://fal.ai/dashboard/keys', media: true, browserOk: true },
   { id: 'replicate', name: 'Replicate', blurb: 'Thousands of community models', baseUrl: 'https://api.replicate.com/v1', keyUrl: 'https://replicate.com/account/api-tokens', media: true, verify: '/account' },
 ]
+
+/** Models downloaded to this device. See src/local. */
+export const LOCAL: ProviderDef = { id: 'local', name: 'On this device', blurb: 'Works without the internet', baseUrl: '', keyUrl: '', chat: 'local' }
 
 export interface CustomProvider {
   id: string

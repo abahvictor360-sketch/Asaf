@@ -10,6 +10,9 @@ const ORIGIN = 'asaf://app'
 protocol.registerSchemesAsPrivileged([{ scheme: 'asaf', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }])
 if (!app.requestSingleInstanceLock()) app.quit()
 
+// Lets offline models use several processor cores.
+app.commandLine.appendSwitch('enable-features', 'SharedArrayBuffer')
+
 const isLocal = (host) => host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || /^(10|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(host)
 
 async function handle(request) {

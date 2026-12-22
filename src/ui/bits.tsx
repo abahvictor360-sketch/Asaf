@@ -82,12 +82,12 @@ export function Sheet({ title, onClose, children }: { title: string; onClose(): 
   )
 }
 
-export function ConnectFirst({ what }: { what: string }) {
+export function ConnectFirst({ what, offline }: { what: string; offline?: boolean }) {
   return (
     <div className="empty">
       <KeyRound size={36} strokeWidth={1.5} />
       <h1>Add an API key to start</h1>
-      <p>{what}</p>
+      <p>{what}{offline && ' Or download an offline model, which needs no key.'}</p>
       <button className="primary" onClick={() => useNav.getState().go('settings')}>Open settings</button>
     </div>
   )
@@ -112,7 +112,7 @@ function ModelSheet({ value, onChange, onClose }: { value?: ModelInfo; onChange(
   const words = q.toLowerCase().split(/\s+/).filter(Boolean)
   const hits = all.filter((m) => words.every((w) => `${m.name} ${m.id} ${findProvider(m.provider)?.name}`.toLowerCase().includes(w)))
   const groups = [...new Set(hits.map((m) => m.provider))]
-  const providers = [...new Set(all.map((m) => m.provider))]
+  const providers = [...new Set(all.map((m) => m.provider))].filter((p) => p !== 'local')
   const choose = (m: ModelRef) => {
     onChange(m)
     onClose()
@@ -128,7 +128,7 @@ function ModelSheet({ value, onChange, onClose }: { value?: ModelInfo; onChange(
             <section key={g}>
               <h3>{findProvider(g)?.name}</h3>
               {items.slice(0, q ? 60 : 25).map((m) => (
-                <button key={m.id} aria-pressed={value?.id === m.id && value.provider === g} onClick={() => choose({ provider: g, id: m.id })}><span>{m.name}</span>{m.name !== m.id && <small>{m.id}</small>}</button>
+                <button key={m.id} aria-pressed={value?.id === m.id && value.provider === g} onClick={() => choose({ provider: g, id: m.id })}><span>{m.name}</span>{m.name !== m.id && m.provider !== 'local' && <small>{m.id}</small>}</button>
               ))}
               {items.length > (q ? 60 : 25) && <p className="quiet">{items.length - (q ? 60 : 25)} more. Search to find them.</p>}
             </section>

@@ -1,7 +1,8 @@
 import { create } from 'zustand'
 import { errorText } from '../lib/util'
 import { loadCatalog, type Catalog } from '../providers'
-import { customDef, PROVIDERS, type CustomProvider, type ProviderDef } from '../providers/registry'
+import type { Download, LocalModel } from '../local/models'
+import { customDef, LOCAL, PROVIDERS, type CustomProvider, type ProviderDef } from '../providers/registry'
 import type { MediaModel, MediaTask, ModelInfo } from '../providers/types'
 import { db } from './db'
 import { loadKeys, saveKeys, type Keys } from './secrets'
@@ -21,6 +22,9 @@ interface Saved {
   chatModel?: ModelRef
   buildModel?: ModelRef
   mediaModel: Partial<Record<MediaTask, ModelRef>>
+  /** Models on this device, and downloads that have not finished. */
+  local: LocalModel[]
+  downloads: Download[]
 }
 
 interface Settings extends Saved {
@@ -38,7 +42,7 @@ interface Settings extends Saved {
   addCustom(name: string, baseUrl: string, key: string): Promise<boolean>
 }
 
-const DEFAULTS: Saved = { custom: [], catalogs: {}, addedModels: [], addedMedia: [], instructions: '', theme: 'system', mediaModel: {} }
+const DEFAULTS: Saved = { custom: [], catalogs: {}, addedModels: [], addedMedia: [], instructions: '', theme: 'system', mediaModel: {}, local: [], downloads: [] }
 
 export const useSettings = create<Settings>((set, get) => {
   const persist = async () => {
@@ -123,6 +127,7 @@ export const useSettings = create<Settings>((set, get) => {
 })
 
 export function findProvider(id: string): ProviderDef | undefined {
+  if (id === LOCAL.id) return LOCAL
   const c = useSettings.getState().custom.find((x) => x.id === id)
   return PROVIDERS.find((p) => p.id === id) ?? (c && customDef(c))
 }
@@ -131,7 +136,7 @@ export const isConnected = (keys: Keys, id: string) => id in keys
 
 export function chatModels(s: Settings): ModelInfo[] {
   const listed = Object.entries(s.catalogs).flatMap(([id, c]) => (isConnected(s.keys, id) ? c.chat : []))
-  return [...s.addedModels.filter((m) => isConnected(s.keys, m.provider)), ...listed]
+  return [...s.addedModels.filter((m) => isConnected(s.keys, m.provider)), ...listed, ...s.local.map((m) => ({ id: m.id, name: m.name, provider: LOCAL.id }))]
 }
 
 export function mediaModels(s: Settings, task: MediaTask): MediaModel[] {

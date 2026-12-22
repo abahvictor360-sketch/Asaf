@@ -86,6 +86,8 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
         // The AAC encoder is only for the few browsers without one.
         globIgnores: ['aac-worker.js'],
+        // The engine for offline models is large, so it is kept only once someone downloads a model.
+        runtimeCaching: [{ urlPattern: /\/assets\/wllama[^/]*\.wasm$/, handler: 'CacheFirst', options: { cacheName: 'offline-engine', expiration: { maxEntries: 2 } } }],
         maximumFileSizeToCacheInBytes: 4_000_000,
         navigateFallbackDenylist: [/\/preview\.html/, /\/api\//],
       },

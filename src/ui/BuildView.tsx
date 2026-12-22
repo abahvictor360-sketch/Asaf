@@ -1,4 +1,4 @@
-import { ArrowLeft, Download, Folder, FolderOpen, GitBranch, Lock, Play, Undo2, Zap } from 'lucide-react'
+import { ArrowLeft, Download, Folder, FolderOpen, GitBranch, KeyRound, Lock, Play, Undo2, Zap } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import type { LogLine } from '../builder/runner'
 import { canPickFolder, childFolder, openRef, pickFolder, type FolderRef } from '../workspace/folder'
@@ -9,6 +9,9 @@ import { errorText } from '../lib/util'
 import type { Attachment } from '../providers/types'
 import { useProjects, type Files, type Project } from '../store/projects'
 import { resolveChat, useSettings } from '../store/settings'
+import { publicVars } from '../lib/env'
+import { envFor } from '../workspace/env'
+import { VariablesSheet } from './Variables'
 import { MenuButton } from './App'
 import { Composer, ConnectFirst, Message, Asking, ModelPicker, Ran, Sheet, Spinner, useStickToEnd } from './bits'
 import { CloneSheet } from './github'
@@ -91,7 +94,7 @@ export function BuildView() {
         </div>
         {busy && <p className="activity"><Spinner /> {busy}</p>}
         {error && <p className="err" role="alert">{error}</p>}
-        {model ? <div className="ideas">{IDEAS.map((i) => <button key={i} disabled={!!busy} onClick={() => start(i)}>{i}</button>)}</div> : <ConnectFirst what="To have code written for you, add a key from a service with a chat model, such as Anthropic, OpenAI, Google, DeepSeek or OpenRouter. You can already open folders, edit code and use the terminal." />}
+        {model ? <div className="ideas">{IDEAS.map((i) => <button key={i} disabled={!!busy} onClick={() => start(i)}>{i}</button>)}</div> : <ConnectFirst offline what="To have code written for you, add a key from a service with a chat model, such as Anthropic, OpenAI, Google, DeepSeek or OpenRouter. You can already open folders, edit code and use the terminal." />}
       </div></div>
       {model && (
         <>
@@ -122,6 +125,8 @@ type Pane = (typeof PANES)[number]
 const LABEL: Record<Pane, string> = { chat: 'Chat', preview: 'Preview', code: 'Code', terminal: 'Terminal', git: 'GitHub' }
 
 function Workspace({ p }: { p: Project }) {
+  const env = JSON.stringify(publicVars(envFor(p.id)))
+  const [vars, setVars] = useState(false)
   const s = useSettings()
   const store = useProjects()
   const live = store.live[p.id]
@@ -173,6 +178,7 @@ function Workspace({ p }: { p: Project }) {
         <button className="icon" aria-label="All apps" title="All apps" onClick={() => store.open(null)}><ArrowLeft size={20} /></button>
         <h1><input aria-label="App name" value={p.name} onChange={(e) => store.rename(p.id, e.target.value)} /></h1>
         <button className="icon" aria-label="Undo the last request's changes" title="Undo the last request's changes" disabled={busy || !p.undo.some((u) => Object.keys(u).length)} onClick={() => confirm('Put the files back to how they were before the last request that changed them?') && void attempt(() => store.undo(p.id))}><Undo2 size={19} /></button>
+        <button className="icon" aria-label="Environment variables" title="Environment variables" onClick={() => setVars(true)}><KeyRound size={19} /></button>
         <button className="icon" aria-label="Export" title="Export" onClick={() => setMoving(true)}><Download size={19} /></button>
       </header>
       <div className="seg" role="group" aria-label="View">
@@ -203,6 +209,7 @@ function Workspace({ p }: { p: Project }) {
           <div className="fix"><p><strong>{errors.length === 1 ? 'The app has an error' : `The app has ${errors.length} errors`}</strong> {errors[0]}</p><button className="secondary" onClick={() => void store.ask(p.id, `The preview shows these errors. Please fix them:\n\n${errors.slice(0, 10).join('\n')}`, [], model)}>Fix it</button></div>
         )}
         {p.autoRun && <p className="auto"><Zap size={15} /> Commands run without asking. <button className="text" onClick={() => store.setAutoRun(p.id, false)}>Ask me again</button></p>}
+        {p.autoMedia && <p className="auto"><Zap size={15} /> Pictures and sound are made without asking. <button className="text" onClick={() => store.setAutoMedia(p.id, false)}>Ask me again</button></p>}
         {model ? <Composer placeholder="Ask for a change" busy={busy} onStop={() => store.stop(p.id)} onSend={(t, f) => void store.ask(p.id, t, f, model)}><ModelPicker value={model} onChange={(buildModel) => s.update({ buildModel })} /></Composer> : <p className="note">Add an API key in Settings to have code written for you.</p>}
       </section>
       <section className="work-right">
@@ -212,7 +219,7 @@ function Workspace({ p }: { p: Project }) {
           </div>
         ) : (
           <>
-            <div hidden={right !== 'preview'} className="fill"><Preview files={p.files} busy={busy} server={live?.server} onServer={(server) => store.setLive(p.id, { server })} onLogs={setLogs} /></div>
+            <div hidden={right !== 'preview'} className="fill"><Preview files={p.files} env={env} busy={busy} server={live?.server} onServer={(server) => store.setLive(p.id, { server })} onLogs={setLogs} /></div>
             <Suspense fallback={<div className="boot"><Spinner /></div>}>
               {right === 'code' && <Code p={p} busy={busy} />}
               {right === 'terminal' && <Terminal p={p} />}
@@ -221,6 +228,7 @@ function Workspace({ p }: { p: Project }) {
           </>
         )}
       </section>
+      {vars && <VariablesSheet p={p} onClose={() => setVars(false)} />}
       {moving && <ExportSheet p={p} busy={busy} onClose={() => setMoving(false)} />}
     </div>
   )

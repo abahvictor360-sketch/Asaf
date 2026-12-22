@@ -77,7 +77,7 @@ async function steps(h: LoopHost): Promise<void> {
     const left = () => (away ||= hidden())
     globalThis.document?.addEventListener('visibilitychange', left)
     const { msg: done, result, dropped } = await streamTurn(
-      { model: h.model, system: h.system, messages, tools: h.tools, signal: h.signal, onTool: (name, chars) => h.activity(chars > 400 ? `${h.doing(name)}… ${Math.round(chars / 100) / 10}k characters` : h.doing(name)) },
+      { model: h.model, system: h.system, messages, tools: h.tools, signal: h.signal, onStatus: h.activity, onTool: (name, chars) => h.activity(chars > 400 ? `${h.doing(name)}… ${Math.round(chars / 100) / 10}k characters` : h.doing(name)) },
       msg,
       update,
     )

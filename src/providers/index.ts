@@ -39,6 +39,8 @@ export async function runChat(def: ProviderDef, key: string, req: ChatRequest): 
       return geminiChat(req, ctx)
     case 'openai':
       return openaiChat(req, ctx)
+    case 'local':
+      return (await import('../local/chat')).localChat(req)
     default:
       throw new Error(`${def.name} does not offer chat.`)
   }
@@ -54,7 +56,7 @@ export interface Catalog {
 /** Ask the provider what this key can use. This doubles as the key check. */
 export async function loadCatalog(def: ProviderDef, key: string): Promise<Catalog> {
   const ctx = makeCtx(def, key)
-  if (def.verify) await ctx.fetch(def.baseUrl + def.verify, { headers: authHeaders(def, key) })
+  if (def.verify) await ctx.fetch(def.verify.startsWith('https:') ? def.verify : def.baseUrl + def.verify, { headers: authHeaders(def, key) })
   const [chat, media] = await Promise.all([def.chat ? listChat(def, key, ctx) : [], def.media ? MEDIA[def.id].models(ctx) : []])
   return { chat, media }
 }

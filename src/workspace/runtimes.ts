@@ -23,7 +23,7 @@ function hiddenFrame(): HTMLIFrameElement {
 }
 
 /** Counts unfinished timers and requests, so a script ends when it has nothing left to do. */
-function scriptHost(argv: string[]) {
+function scriptHost(argv: string[], env: Record<string, string>) {
   let open = 1
   let ended = false
   const end = (code: number) => {
@@ -64,7 +64,7 @@ function scriptHost(argv: string[]) {
     open++
     return f(...a).finally(() => st(less, 0))
   }
-  w.process = { argv: ['node', ...argv], env: {}, platform: 'browser', cwd: () => '/project', exit: (c = 0) => end(c), stdout: { write: (s: string) => console.log(String(s).replace(/\n$/, '')) }, on() {} }
+  w.process = { argv: ['node', ...argv], env, platform: 'browser', cwd: () => '/project', exit: (c = 0) => end(c), stdout: { write: (s: string) => console.log(String(s).replace(/\n$/, '')) }, on() {} }
   w.require = (n: string) => {
     throw new Error(`require("${n}") is not available on this device. Use import instead.`)
   }
@@ -75,9 +75,9 @@ function scriptHost(argv: string[]) {
   }
 }
 
-export async function runScript(files: Files, path: string, args: string[], signal?: AbortSignal): Promise<RunResult> {
+export async function runScript(files: Files, path: string, args: string[], signal?: AbortSignal, env: Record<string, string> = {}): Promise<RunResult> {
   const page = '__asaf_run.html'
-  const { html, errors } = await bundle({ ...files, [page]: `<body><script type="module">import("./${path}").then(() => __asafDone(), __asafDone)</script></body>` }, page)
+  const { html, errors } = await bundle({ ...files, [page]: `<body><script type="module">import("./${path}").then(() => __asafDone(), __asafDone)</script></body>` }, page, env)
   if (errors.length) return { output: errors.join('\n'), code: 1 }
   const frame = hiddenFrame()
   const out: string[] = []
@@ -96,7 +96,7 @@ export async function runScript(files: Files, path: string, args: string[], sign
     const timer = setTimeout(() => stop(124, 'Stopped after 2 minutes.'), LIMIT_MS)
     window.addEventListener('message', seen)
     signal?.addEventListener('abort', cancel)
-    const boot = `<script>(${scriptHost})(${JSON.stringify([path, ...args]).replace(/</g, '\\u003c')})</script>`
+    const boot = `<script>(${scriptHost})(${[[path, ...args], env].map((x) => JSON.stringify(x).replace(/</g, '\\u003c')).join()})</script>`
     const off = connectPreview(frame, html.replace(/<head>/i, () => `<head>${boot}`), { log: (l) => out.length < 2000 && out.push(l.text) })
   })
 }
@@ -112,6 +112,7 @@ interface PyJob {
   code?: string
   module?: string
   install?: string[]
+  env?: Record<string, string>
   argv: string[]
 }
 
@@ -216,11 +217,14 @@ async function pythonHost(load: (url: string) => Promise<any>, base: string, ver
       } else {
         const source = job.code ?? job.files[job.file] ?? ''
         await py.loadPackagesFromImports(source, { messageCallback() {} })
-        py.globals.set('__asaf', py.toPy({ argv: job.argv, cwd: `${root}/${job.cwd}`, file: job.file ? `${root}/${job.file}` : '', code: job.code ?? '', module: job.module ?? '' }))
+        py.globals.set('__asaf', py.toPy({ argv: job.argv, cwd: `${root}/${job.cwd}`, file: job.file ? `${root}/${job.file}` : '', code: job.code ?? '', module: job.module ?? '', env: job.env ?? {} }))
         code = await py.runPythonAsync(`
 import sys, os, runpy, traceback, importlib
 def __asaf_run(o):
     os.chdir(o['cwd'])
+    for k in globals().get('__asaf_env', []): os.environ.pop(k, None)
+    globals()['__asaf_env'] = [k for k in o['env'] if k not in os.environ]
+    os.environ.update({k: o['env'][k] for k in __asaf_env})
     sys.argv = list(o['argv'])
     first = os.path.dirname(o['file']) if o['file'] else o['cwd']
     sys.path[:] = [first] + [p for p in sys.path if not p.startswith('/project')]

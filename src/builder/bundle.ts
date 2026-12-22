@@ -1,12 +1,13 @@
 import { init, parse } from 'es-module-lexer/js' // the plain-JS build; the WebAssembly one is blocked by our content policy
 import { transform, type Transform } from 'sucrase'
+import { parseEnv, publicVars } from '../lib/env'
 import type { Files } from '../store/projects'
 
 /**
  * Turns a project's files into one self-contained page, entirely on this device.
  * Local modules become data: links joined by an import map; npm packages load from esm.sh.
  */
-export async function bundle(files: Files, page?: string): Promise<{ html: string; errors: string[] }> {
+export async function bundle(files: Files, page?: string, env: Record<string, string> = {}): Promise<{ html: string; errors: string[] }> {
   await init
   const errors: string[] = []
   const entry = page && page in files ? page : PAGES.find((p) => p in files)
@@ -55,6 +56,13 @@ export async function bundle(files: Files, page?: string): Promise<{ html: strin
     let out = ''
     let last = 0
     for (const imp of parsed) {
+      if (imp.type === 'import-meta') {
+        // Vite's way of reading variables, which browsers do not know.
+        if (!/^\s*\.\s*env\b/.test(js.slice(imp.end))) continue
+        out += js.slice(last, imp.start) + 'globalThis.__asafEnv'
+        last = imp.end + js.slice(imp.end).indexOf('env') + 3
+        continue
+      }
       if (!imp.specifier || (imp.type === 'dynamic' && imp.glob)) continue
       const spec = rewrite(imp.specifier, path)
       // Dynamic imports include their quotes in the range; static ones do not.
@@ -130,9 +138,19 @@ export async function bundle(files: Files, page?: string): Promise<{ html: strin
       el.textContent = safeScript(compile(el.textContent, `${from}.js`))
     }
   }
-  for (const el of doc.querySelectorAll('img[src],source[src],video[src],audio[src]')) {
-    const target = resolve(files, el.getAttribute('src')!, from)
-    if (target) el.setAttribute('src', asUrl(target, files[target]))
+  for (const el of doc.querySelectorAll('style')) el.textContent = inlineCss(files, el.textContent ?? '', from)
+  for (const el of doc.querySelectorAll('[style*="url("]')) el.setAttribute('style', inlineCss(files, el.getAttribute('style')!, from))
+  for (const name of ['src', 'poster', 'srcset']) {
+    for (const el of doc.querySelectorAll(`img[${name}],source[${name}],video[${name}],audio[${name}]`)) {
+      const value = el.getAttribute(name)!
+      // Large files, and lists of sizes, are filled in by the page itself.
+      const target = name === 'srcset' ? null : resolve(files, value, from)
+      if (target && files[target].length < 300_000) el.setAttribute(name, asUrl(target, files[target]))
+      else if (target || name === 'srcset') {
+        el.removeAttribute(name)
+        el.setAttribute(`data-asaf-${name}`, value)
+      }
+    }
   }
 
   const map = doc.createElement('script')
@@ -148,7 +166,7 @@ export async function bundle(files: Files, page?: string): Promise<{ html: strin
   const shim = doc.createElement('script')
   let room = 5_000_000
   const data = Object.fromEntries(Object.entries(files).filter(([p, c]) => /\.(json|csv|txt|md|svg|xml|geojson)$/.test(p) && !/(^|\/)(package-lock\.json|composer\.lock)$/.test(p) && c.length < 500_000 && (room -= c.length) > 0))
-  shim.textContent = `(${pageShim})(${safeScript(JSON.stringify({ data, pages: Object.keys(files).filter((p) => p.endsWith('.html')), from }))})`
+  shim.textContent = `(${pageShim})(${safeScript(JSON.stringify({ data, pages: Object.keys(files).filter((p) => p.endsWith('.html')), from, media: Object.fromEntries(Object.entries(files).filter(([, c]) => /^data:(image|video|audio)\//.test(c))), env: { MODE: 'development', DEV: true, PROD: false, SSR: false, BASE_URL: '/', ...publicVars(parseEnv(files['.env'] ?? '')), ...publicVars(env) } }))})`
   doc.head.prepend(shim, map)
   return { html: '<!doctype html>\n' + doc.documentElement.outerHTML, errors }
 }
@@ -210,7 +228,7 @@ function inlineCss(files: Files, css: string, path: string, depth = 0): string {
 }
 
 /** Runs first inside the preview. Reports problems and stands in for features a sandbox turns off. */
-function pageShim(cfg: { data: Record<string, string>; pages: string[]; from: string }) {
+function pageShim(cfg: { data: Record<string, string>; media: Record<string, string>; env: Record<string, unknown>; pages: string[]; from: string }) {
   const post = (type: string, value: unknown) => window.parent.postMessage({ type, value }, '*')
   const show = (v: unknown) => {
     if (v instanceof Error) return v.stack?.includes(v.message) ? v.stack : `${v.name}: ${v.message}`
@@ -235,7 +253,7 @@ function pageShim(cfg: { data: Record<string, string>; pages: string[]; from: st
     (e) => {
       const el = e.target as (HTMLElement & { src?: string; href?: string }) | null
       if (e.message) post('asaf-console', { level: 'error', text: e.error ? show(e.error) : e.message })
-      else if (el && el !== (window as unknown)) post('asaf-console', { level: 'error', text: `Could not load ${el.src || el.href || el.tagName}` })
+      else if (el && el !== (window as unknown)) post('asaf-console', { level: 'error', text: `Could not load ${/^(data|blob):/.test(el.src ?? '') ? `the project’s own ${el.tagName.toLowerCase()} file. This device may not play this format` : el.src || el.href || el.tagName}` })
     },
     true,
   )
@@ -262,11 +280,71 @@ function pageShim(cfg: { data: Record<string, string>; pages: string[]; from: st
     }
   }
 
+  ;(window as any).__asafEnv = cfg.env
+  ;(window as any).process ??= { env: { NODE_ENV: 'development', ...cfg.env } }
+
+  // The project's own pictures, video and sound, also when scripts add them.
+  const ready: Record<string, string> = {}
+  const file = (u: string | null): string | undefined => {
+    if (!u || /^([a-z][\w+.-]*:|\/\/|#)/i.test(u)) return
+    let path = u.split(/[?#]/)[0]
+    try {
+      path = decodeURIComponent(path)
+    } catch {
+      /* use it as it is */
+    }
+    const parts = path.startsWith('/') ? [] : cfg.from.split('/').slice(0, -1)
+    for (const p of path.split('/')) {
+      if (p === '..') parts.pop()
+      else if (p && p !== '.') parts.push(p)
+    }
+    const at = [parts.join('/'), `public/${parts.join('/')}`].find((p) => p in cfg.media || (p.endsWith('.svg') && p in cfg.data))
+    if (!at) return
+    if (!ready[at] && !(at in cfg.media)) ready[at] = URL.createObjectURL(new Blob([cfg.data[at]], { type: 'image/svg+xml' }))
+    if (!ready[at]) {
+      const [head, body] = cfg.media[at].split(',', 2)
+      ready[at] = URL.createObjectURL(new Blob([Uint8Array.from(atob(body), (c) => c.charCodeAt(0))], { type: head.slice(5).split(';')[0] }))
+    }
+    return ready[at]
+  }
+  const swap = (name: string, v: string) => (name === 'srcset' ? v.replace(/(^|,\s*)([^\s,]+)/g, (all, a, u) => (file(u) ? a + file(u) : all)) : name === 'style' ? v.replace(/url\(\s*(["']?)([^"')]+)\1\s*\)/g, (all, _q, u) => (file(u) ? `url("${file(u)}")` : all)) : (file(v) ?? v))
+  const NAMES = ['src', 'poster', 'srcset', 'style']
+  const TAGS = 'img,video,audio,source'
+  const setAttribute = Element.prototype.setAttribute
+  Element.prototype.setAttribute = function (name, value) {
+    const n = String(name).toLowerCase()
+    setAttribute.call(this, name, n === 'style' || (NAMES.includes(n) && this.matches(TAGS)) ? swap(n, String(value)) : value)
+  }
+  for (const [proto, name] of [[HTMLImageElement, 'src'], [HTMLImageElement, 'srcset'], [HTMLMediaElement, 'src'], [HTMLSourceElement, 'src'], [HTMLSourceElement, 'srcset'], [HTMLVideoElement, 'poster']] as [{ prototype: object }, string][]) {
+    const d = Object.getOwnPropertyDescriptor(proto.prototype, name)!
+    Object.defineProperty(proto.prototype, name, { ...d, set(v) { d.set!.call(this, swap(name, String(v))) } })
+  }
+  const fix = (el: Element) => {
+    for (const n of NAMES) {
+      const held = el.getAttribute(`data-asaf-${n}`)
+      const now = held ?? el.getAttribute(n)
+      if (now === null || (n !== 'style' && !el.matches(TAGS))) continue
+      const next = swap(n, now)
+      if (held === null && next === now) continue
+      el.removeAttribute(`data-asaf-${n}`)
+      setAttribute.call(el, n, next)
+      if (el.tagName === 'SOURCE') (el.parentElement as HTMLMediaElement | null)?.load?.()
+    }
+  }
+  new MutationObserver((list) => {
+    for (const m of list) {
+      if (m.type === 'attributes') fix(m.target as Element)
+      for (const n of m.addedNodes) if (n instanceof Element) for (const el of [n, ...n.querySelectorAll(`${TAGS},[style]`)]) fix(el)
+    }
+  }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: NAMES })
+
   const clean = (u: string) => u.split(/[?#]/)[0].replace(/^(\.\/|\/)+/, '')
   const realFetch = window.fetch
   window.fetch = (input, init) => {
     const u = typeof input === 'string' ? input : ''
     if (u && !/^[a-z]+:/i.test(u)) {
+      const own = file(u)
+      if (own) return realFetch(own, init)
       const p = clean(u)
       const hit = cfg.data[p] ?? cfg.data[`public/${p}`]
       return Promise.resolve(hit === undefined ? new Response('Not found', { status: 404 }) : new Response(hit))

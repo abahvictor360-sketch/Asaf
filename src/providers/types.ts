@@ -44,7 +44,7 @@ export interface ToolDef {
   parameters: { type: 'object'; properties: Record<string, { type: string; description: string; [more: string]: unknown }>; required: string[]; additionalProperties: false }
 }
 
-export type ChatFormat = 'anthropic' | 'responses' | 'openai' | 'gemini'
+export type ChatFormat = 'anthropic' | 'responses' | 'openai' | 'gemini' | 'local'
 
 export interface ChatRequest {
   model: ModelInfo
@@ -56,6 +56,8 @@ export interface ChatRequest {
   onReasoning(delta: string): void
   /** Called as a tool call is being written, so long file writes show progress. */
   onTool(name: string, chars: number): void
+  /** What is happening before the reply starts, for models that need time to get ready. */
+  onStatus?(text: string): void
 }
 
 export interface ChatResult {

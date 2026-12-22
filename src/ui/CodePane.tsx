@@ -1,7 +1,12 @@
-import { ChevronDown, ChevronLeft, ChevronRight, FilePlus2, Trash2, Upload } from 'lucide-react'
+import { extForType, blobToDataUrl } from '../lib/util'
+import { loadBlob, useMedia, type Asset } from '../store/media'
+import { AssetPreview } from './LibraryView'
+import { Sheet } from './bits'
+import { ChevronDown, ChevronLeft, ChevronRight, FilePlus2, Images, Trash2, Upload } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 import { cleanPath } from '../builder/tools'
 import { errorText } from '../lib/util'
+import { safeName } from '../lib/files'
 import { useProjects, type Project } from '../store/projects'
 import { decode } from '../workspace/files'
 import Editor from './Editor'
@@ -45,6 +50,7 @@ export default function CodePane({ p, busy }: { p: Project; busy: boolean }) {
   const [sel, setSel] = useState<string>()
   const [open, setOpen] = useState<Set<string>>(() => new Set(['src']))
   const [error, setError] = useState('')
+  const [picking, setPicking] = useState(false)
   const upload = useRef<HTMLInputElement>(null)
   const path = sel !== undefined && (Object.hasOwn(p.files, sel) || sel in skipped) ? sel : undefined
   const save = (c: Record<string, string | null>) => {
@@ -79,13 +85,14 @@ export default function CodePane({ p, busy }: { p: Project; busy: boolean }) {
         <div className="bar"><span>Files</span>
           <button className="icon" aria-label="New file" title="New file" disabled={busy} onClick={make}><FilePlus2 size={17} /></button>
           <button className="icon" aria-label="Add files from this device" title="Add files from this device" disabled={busy} onClick={() => upload.current?.click()}><Upload size={17} /></button>
+          <button className="icon" aria-label="Add from your library" title="Add from your library" disabled={busy} onClick={() => setPicking(true)}><Images size={17} /></button>
           <input ref={upload} type="file" multiple hidden onChange={async (e) => {
             const picked = [...(e.target.files ?? [])]
             e.target.value = ''
             const add: Record<string, string> = {}
             for (const f of picked) {
-              const text = f.size > 8e6 ? null : await decode(f.name, new Uint8Array(await f.arrayBuffer()))
-              if (text === null) setError(`${f.name} is larger than 8 MB or not a kind of file Asaf can hold.`)
+              const text = f.size > 12e6 ? null : await decode(f.name, new Uint8Array(await f.arrayBuffer()))
+              if (text === null) setError(`${f.name} is larger than 12 MB or not a kind of file Asaf can hold.`)
               else add[cleanPath(here + f.name)] = text
             }
             const over = Object.keys(add).filter((x) => Object.hasOwn(p.files, x))
@@ -95,6 +102,16 @@ export default function CodePane({ p, busy }: { p: Project; busy: boolean }) {
         {nodes.length ? <ul>{nodes.map((n) => row(n, 0))}</ul> : <p className="quiet">No files yet.</p>}
         {live[p.id]?.partial && <p className="quiet">This project is very large, so not every file is listed.</p>}
       </div>
+      {picking && <PickSheet onClose={() => setPicking(false)} onPick={async (a) => {
+        setPicking(false)
+        const blob = await loadBlob(a.id)
+        if (!blob || blob.size > 12e6) return setError(blob ? 'This file is larger than 12 MB.' : 'This file was not saved on this device.')
+        const base = `${here || `${a.kind === 'image' ? 'images' : a.kind}/`}${safeName(a.prompt).slice(0, 30).replace(/-$/, '')}`
+        let at = `${base}.${extForType(blob.type)}`
+        for (let i = 2; Object.hasOwn(p.files, at); i++) at = `${base}-${i}.${extForType(blob.type)}`
+        save({ [at]: await blobToDataUrl(blob) })
+        setSel(at)
+      }} />}
       <div className="edit">
         {error && <p className="err" role="alert">{error}</p>}
         {path === undefined ? <div className="empty small"><p>Choose a file to see or edit it.</p></div> : (
@@ -106,11 +123,22 @@ export default function CodePane({ p, busy }: { p: Project; busy: boolean }) {
             </div>
             {content === undefined ? <div className="empty small"><p>This file is too large, or is not text, so it is left as it is.</p></div>
               : content.startsWith('data:image') ? <div className="empty small"><img src={content} alt={path} /></div>
+              : content.startsWith('data:video') ? <div className="empty small"><video src={content} controls playsInline /></div>
+              : content.startsWith('data:audio') ? <div className="empty small"><audio src={content} controls /></div>
               : content.startsWith('data:') ? <div className="empty small"><p>This file cannot be shown as text.</p></div>
               : <Editor key={path} path={path} value={content} readOnly={busy} onChange={(v) => save({ [path]: v })} />}
           </>
         )}
       </div>
     </div>
+  )
+}
+
+function PickSheet({ onClose, onPick }: { onClose(): void; onPick(a: Asset): void }) {
+  const list = useMedia((m) => m.assets).filter((a) => a.kind !== 'text' && !a.url)
+  return (
+    <Sheet title="Add from your library" onClose={onClose}>
+      {list.length ? <div className="picks">{list.slice(0, 60).map((a) => <button key={a.id} onClick={() => onPick(a)}><AssetPreview a={a} /><small>{a.prompt || 'Untitled'}</small></button>)}</div> : <p>Pictures, video and sound you make in Create appear here. You can also ask for them in this project’s chat.</p>}
+    </Sheet>
   )
 }

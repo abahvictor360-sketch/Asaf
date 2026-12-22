@@ -25,15 +25,24 @@ export async function openaiChat(req: ChatRequest, ctx: Ctx): Promise<ChatResult
       ...(req.tools ? { tools: req.tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } })) } : {}),
     }),
   })
+  const events = async function* () {
+    for await (const data of sse(res)) {
+      if (data === '[DONE]') break
+      yield JSON.parse(data)
+    }
+  }
+  return readStream(events(), req, ctx.name)
+}
+
+/** Put a reply together from its pieces. */
+export async function readStream(events: AsyncIterable<any>, req: Pick<ChatRequest, 'onText' | 'onReasoning' | 'onTool'>, name: string): Promise<ChatResult> {
   let text = ''
   let reasoning = ''
   let finish = ''
   let citations: string[] = []
   const details: any[] = []
   const calls: { id: string; name: string; args: string }[] = []
-  for await (const data of sse(res)) {
-    if (data === '[DONE]') break
-    const ev = JSON.parse(data)
+  for await (const ev of events) {
     if (ev.error) throw new Error(ev.error.message ?? JSON.stringify(ev.error))
     if (Array.isArray(ev.citations)) citations = ev.citations
     const choice = ev.choices?.[0]
@@ -69,7 +78,7 @@ export async function openaiChat(req: ChatRequest, ctx: Ctx): Promise<ChatResult
     }
     if (choice.finish_reason) finish = choice.finish_reason
   }
-  if (!finish && !text && !calls.length) throw new Error(`The connection to ${ctx.name} closed before the reply finished.`)
+  if (!finish && !text && !calls.length) throw new Error(`The connection to ${name} closed before the reply finished.`)
   if (citations.length) {
     const s = `\n\n**Sources**\n${citations.map((c, i) => `${i + 1}. ${c}`).join('\n')}`
     text += s

@@ -4,10 +4,10 @@ import type { Files } from '../store/projects'
 import type { Folder } from './folder'
 
 const NEVER = new Set(['node_modules', '.git', '.hg', '.svn', '.venv', 'venv', '__pycache__', '.next', '.nuxt', '.svelte-kit', '.gradle', '.turbo', '.cache', '.parcel-cache', 'Pods', 'DerivedData', '.terraform', '.mypy_cache', '.pytest_cache', '.tox'])
-const MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', ico: 'image/x-icon', woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', otf: 'font/otf', mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', mp4: 'video/mp4', webm: 'video/webm', pdf: 'application/pdf' }
+const MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', ico: 'image/x-icon', woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', otf: 'font/otf', mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', m4a: 'audio/mp4', flac: 'audio/flac', mp4: 'video/mp4', webm: 'video/webm', pdf: 'application/pdf' }
 const OPAQUE = /\.(zip|gz|tgz|7z|rar|jar|apk|exe|dll|so|dylib|class|o|a|bin|dat|db|sqlite|mov|psd|iso|dmg|wasm|pyc|parquet)$/i
 const MAX_TEXT = 1_000_000
-const MAX_MEDIA = 3_000_000
+const MAX_MEDIA = 12_000_000
 const MAX_TOTAL = 60_000_000
 const MAX_FILES = 8000
 

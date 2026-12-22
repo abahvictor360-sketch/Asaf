@@ -53,7 +53,7 @@ export function ChatView() {
         {convo && <button className="icon" aria-label="New chat" title="New chat" onClick={() => (setError(''), open(null))}><Plus size={20} /></button>}
       </header>
       {!model && !convo ? (
-        <ConnectFirst what="Asaf talks to AI services with your own key. Add one from OpenAI, Anthropic, Google, DeepSeek, OpenRouter or others, and every model it unlocks appears here." />
+        <ConnectFirst offline what="Asaf talks to AI services with your own key. Add one from OpenAI, Anthropic, Google, DeepSeek, OpenRouter or others, and every model it unlocks appears here." />
       ) : (
         <>
           <div className="scroller" {...stick}>
@@ -83,7 +83,7 @@ export function ChatView() {
                   {convo.task && m.toolCalls?.map((c) => <Ran key={c.id} command={step(c)} result={convo.messages[convo.messages.indexOf(m) + 1]?.toolResults?.find((r) => r.callId === c.id)} />)}
                   {!(busy && m === last) && m.role === 'assistant' && !m.toolCalls?.length && (
                     <footer>
-                      <span>{m.model}{m.provider && ` · ${findProvider(m.provider)?.name ?? m.provider}`}</span>
+                      <span>{m.provider === 'local' ? (s.local.find((x) => x.id === m.model)?.name ?? 'Offline model') : m.model}{m.provider && ` · ${findProvider(m.provider)?.name ?? m.provider}`}</span>
                       {m.text && <CopyButton text={m.text} />}
                       {/* Doing a task again would repeat what it already did. */}
                       {m === last && model && !convo.task && <button className="text" onClick={() => void retry(model)}><RotateCcw size={14} /> Try again</button>}
