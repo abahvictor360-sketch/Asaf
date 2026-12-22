@@ -10,6 +10,7 @@ permissions:
 jobs:
   android:
     runs-on: ubuntu-latest
+    permissions: { contents: write }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -33,6 +34,15 @@ jobs:
           mkdir -p ../out && cp app/build/outputs/apk/release/app-release.apk ../out/Asaf-android.apk
       - uses: actions/upload-artifact@v4
         with: { name: Asaf-android, path: out/*, if-no-files-found: error }
+      # Each system's files go out as soon as they are ready. The release already exists if it was made on GitHub's Releases page.
+      - if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          gh release create "$GITHUB_REF_NAME" --title "Asaf ${GITHUB_REF_NAME#v}" --generate-notes || gh release view "$GITHUB_REF_NAME" >/dev/null
+          shopt -s nullglob
+          gh release upload "$GITHUB_REF_NAME" out/* --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
 
   ios:
     # Checks that the iPhone and iPad app compiles. Installing it needs an Apple developer account.
@@ -54,6 +64,7 @@ jobs:
           - { os: macos-latest, app: release/mac-arm64/Asaf.app/Contents/MacOS/Asaf }
           - { os: ubuntu-latest, app: release/linux-unpacked/asaf }
     runs-on: ${{ matrix.os }}
+    permissions: { contents: write }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -79,20 +90,12 @@ jobs:
             release/*.dmg
             release/*.AppImage
             release/*.deb
-
-  publish:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [android, ios, desktop]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with: { path: files, merge-multiple: true }
-      # The release already exists when it was made on GitHub's Releases page.
-      - run: |
-          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
-            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "Asaf ${GITHUB_REF_NAME#v}" --generate-notes
-          gh release upload "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" --clobber
+      # Each system's files go out as soon as they are ready. The release already exists if it was made on GitHub's Releases page.
+      - if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          gh release create "$GITHUB_REF_NAME" --title "Asaf ${GITHUB_REF_NAME#v}" --generate-notes || gh release view "$GITHUB_REF_NAME" >/dev/null
+          shopt -s nullglob
+          gh release upload "$GITHUB_REF_NAME" release/*.exe release/*.dmg release/*.AppImage release/*.deb --clobber
         env:
           GH_TOKEN: ${{ github.token }}
