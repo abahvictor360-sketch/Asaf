@@ -25,7 +25,11 @@ jobs:
           ASAF_BUILD: ${{ github.run_number }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/asaf.keystore"
+            ASAF_KEYSTORE_PASSWORD=$(printf %s "$ASAF_KEYSTORE_PASSWORD" | tr -d '[:space:]')
+            if ! printf %s "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/asaf.keystore" || ! keytool -list -keystore "$RUNNER_TEMP/asaf.keystore" -alias asaf -storepass:env ASAF_KEYSTORE_PASSWORD >/dev/null 2>&1; then
+              echo "::error::The signing key cannot be opened. Copy ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD into the repository's secrets again."
+              exit 1
+            fi
             export ASAF_KEYSTORE="$RUNNER_TEMP/asaf.keystore"
           else
             echo "::warning::No signing key is set, so people must uninstall Asaf before installing the next version. See the README."

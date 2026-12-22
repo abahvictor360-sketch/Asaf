@@ -6,3 +6,8 @@ release/
 .env*
 .vercel/
 test-results/
+
+# Signing keys are never part of the project
+*.keystore
+*.jks
+*signing-key*
