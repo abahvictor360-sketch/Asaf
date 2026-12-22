@@ -59,6 +59,8 @@ const relayPlugin: Plugin = (() => {
 })()
 
 export default defineConfig({
+  // GitHub Pages serves the browser version from a folder.
+  base: process.env.ASAF_BASE || '/',
   plugins: [
     react(),
     csp,
@@ -73,11 +75,11 @@ export default defineConfig({
         theme_color: '#171615',
         background_color: '#171615',
         display: 'standalone',
-        start_url: '/',
+        start_url: '.',
         icons: [
-          { src: '/icon-192.png', sizes: '192x192', type: 'image/png' },
-          { src: '/icon-512.png', sizes: '512x512', type: 'image/png' },
-          { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+          { src: 'icon-192.png', sizes: '192x192', type: 'image/png' },
+          { src: 'icon-512.png', sizes: '512x512', type: 'image/png' },
+          { src: 'icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
         ],
       },
       workbox: {
@@ -85,7 +87,7 @@ export default defineConfig({
         // The AAC encoder is only for the few browsers without one.
         globIgnores: ['aac-worker.js'],
         maximumFileSizeToCacheInBytes: 4_000_000,
-        navigateFallbackDenylist: [/^\/preview\.html/, /^\/api\//],
+        navigateFallbackDenylist: [/\/preview\.html/, /\/api\//],
       },
     }),
   ],

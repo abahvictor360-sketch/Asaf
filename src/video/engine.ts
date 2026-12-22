@@ -148,7 +148,7 @@ export async function render(plan: Plan, media: Opened[], o: { signal: AbortSign
   if (!codec) throw new Error('This device cannot make video at this size. Try 720.')
   const mp4 = codec !== 'vp8' && codec !== 'vp9'
   if (mp4 && sound && !(await canEncodeAudio('aac', { numberOfChannels: 2, sampleRate: RATE }))) {
-    ;(globalThis as any)[Symbol.for('@mediabunny/aac-encoder:workerUrl')] = new URL('/aac-worker.js', location.href).href
+    ;(globalThis as any)[Symbol.for('@mediabunny/aac-encoder:workerUrl')] = new URL(`${import.meta.env.BASE_URL}aac-worker.js`, location.href).href
     registerAacEncoder()
   }
   const audioCodec = sound ? await getFirstEncodableAudioCodec(mp4 ? ['aac', 'mp3', 'opus'] : ['opus'], { numberOfChannels: 2, sampleRate: RATE }) : null

@@ -216,7 +216,7 @@ async function pythonHost(load: (url: string) => Promise<any>, base: string, ver
       } else {
         const source = job.code ?? job.files[job.file] ?? ''
         await py.loadPackagesFromImports(source, { messageCallback() {} })
-        py.globals.set('__asaf', py.toPy({ argv: job.argv, cwd: `${root}/${job.cwd}`, file: job.file ? `${root}/${job.file}` : null, code: job.code ?? null, module: job.module ?? null }))
+        py.globals.set('__asaf', py.toPy({ argv: job.argv, cwd: `${root}/${job.cwd}`, file: job.file ? `${root}/${job.file}` : '', code: job.code ?? '', module: job.module ?? '' }))
         code = await py.runPythonAsync(`
 import sys, os, runpy, traceback, importlib
 def __asaf_run(o):
@@ -228,9 +228,9 @@ def __asaf_run(o):
         if str(getattr(m, '__file__', None) or '').startswith('/project'): del sys.modules[n]
     importlib.invalidate_caches()
     try:
-        if o['code'] is not None: exec(compile(o['code'], '<string>', 'exec'), {'__name__': '__main__'})
+        if o['code']: exec(compile(o['code'], '<string>', 'exec'), {'__name__': '__main__'})
         elif o['module']: runpy.run_module(o['module'], run_name='__main__', alter_sys=True)
-        else: runpy.run_path(o['file'], run_name='__main__')
+        elif o['file']: runpy.run_path(o['file'], run_name='__main__')
         return 0
     except SystemExit as e:
         if isinstance(e.code, str): print(e.code, file=sys.stderr)

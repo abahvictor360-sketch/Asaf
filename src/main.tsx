@@ -8,4 +8,4 @@ import './ui/app.css'
 createRoot(document.getElementById('root')!).render(<App />)
 
 // Offline support for the web version; the installed apps already carry their files.
-if (platform === 'web' && import.meta.env.PROD && 'serviceWorker' in navigator) void navigator.serviceWorker.register('/sw.js')
+if (platform === 'web' && import.meta.env.PROD && 'serviceWorker' in navigator) void navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`)

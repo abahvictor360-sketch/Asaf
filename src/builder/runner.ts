@@ -19,7 +19,7 @@ export function connectPreview(frame: HTMLIFrameElement, html: string, on: { log
     else if (e.data.type === 'asaf-navigate') on.navigate?.(String(e.data.value))
   }
   window.addEventListener('message', listen)
-  frame.src = '/preview.html'
+  frame.src = `${import.meta.env.BASE_URL}preview.html`
   return () => window.removeEventListener('message', listen)
 }
 
