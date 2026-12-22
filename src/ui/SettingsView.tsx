@@ -1,5 +1,5 @@
-import { Check, ExternalLink, Eye, EyeOff, Plus, RefreshCw } from 'lucide-react'
-import { useState } from 'react'
+import { Braces, Check, CloudOff, ExternalLink, Eye, EyeOff, GitBranch, KeyRound, MessageSquareText, Palette, Plug, Plus, RefreshCw, Sparkles, type LucideIcon } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { platform } from '../lib/platform'
 import { hasRelay } from '../lib/transport'
 import { PROVIDERS, customDef, type ProviderDef } from '../providers/registry'
@@ -8,6 +8,7 @@ import { isConnected, useSettings } from '../store/settings'
 import { Sheet, Spinner } from './bits'
 import { GithubSheet, useLinked } from './github'
 import { ExtensionsSection } from './Extensions'
+import { useNav, type SettingsPart } from './nav'
 import { OfflineSection } from './OfflineModels'
 import { SkillsSection } from './Skills'
 import { VariablesSection } from './Variables'
@@ -19,6 +20,17 @@ const WHERE = {
   web: 'Keys are kept in this browser without encryption. On a shared computer, use the desktop or phone app instead.',
 }
 
+const PARTS: [SettingsPart, string, LucideIcon][] = [
+  ['keys', 'API keys', KeyRound],
+  ['offline', 'Offline models', CloudOff],
+  ['mcp', 'MCP servers', Plug],
+  ['skills', 'Skills', Sparkles],
+  ['variables', 'Environment variables', Braces],
+  ['github', 'GitHub', GitBranch],
+  ['instructions', 'Your instructions', MessageSquareText],
+  ['look', 'Appearance', Palette],
+]
+
 const reachable = (p: ProviderDef) => hasRelay || !!p.browserOk
 
 export function SettingsView() {
@@ -27,6 +39,9 @@ export function SettingsView() {
   const [adding, setAdding] = useState(false)
   const [github, setGithub] = useState(false)
   const linked = useLinked()
+  const { part, setPart } = useNav()
+  const scroller = useRef<HTMLDivElement>(null)
+  useEffect(() => void scroller.current?.scrollTo(0, 0), [part])
   const all = [...s.custom.map(customDef), ...PROVIDERS]
   const on = all.filter((p) => isConnected(s.keys, p.id))
   const off = all.filter((p) => !isConnected(s.keys, p.id))
@@ -40,35 +55,48 @@ export function SettingsView() {
       </button></li>
     )
   }
-  return (
-    <div className="page">
-      <header className="top"><h1>Settings</h1></header>
-      <div className="scroller"><div className="settings">
+  const parts: Record<SettingsPart, ReactNode> = {
+    keys: (
         <section>
           <h2>API keys</h2>
           <p>Your key goes straight from this device to the service it belongs to, and that service bills you. {platform === 'desktop' && !keysEncrypted ? 'This computer has no system keyring, so keys are saved without encryption.' : WHERE[platform]}{platform === 'web' && hasRelay && ' Services that refuse calls from web pages are reached through this website’s relay, which does not store keys.'}{!hasRelay && ' Services marked “Apps only” refuse calls from web pages, so they need the Android or computer app.'}</p>
           {!!on.length && <ul className="providers on">{on.map(row)}</ul>}
           <ul className="providers">{off.map(row)}<li><button onClick={() => setAdding(true)}><span><strong>Another service</strong><small>Anything that speaks the OpenAI format, including Ollama and LM Studio</small></span><em className="add"><Plus size={16} /></em></button></li></ul>
         </section>
-        <OfflineSection />
+    ),
+    offline: <OfflineSection />,
+    mcp: <ExtensionsSection />,
+    skills: <SkillsSection />,
+    variables: <VariablesSection />,
+    github: (
         <section>
           <h2>GitHub</h2>
           <p>Clone your repositories into Build, and push your work back.</p>
           <ul className="providers"><li><button onClick={() => setGithub(true)}><span><strong>GitHub account</strong><small>For private repositories and pushing changes</small></span>{linked ? <em><Check size={16} /> Linked</em> : <em className="add">Link</em>}</button></li></ul>
         </section>
-        <VariablesSection />
-        <SkillsSection />
-        <ExtensionsSection />
+    ),
+    instructions: (
         <section>
           <h2>Your instructions</h2>
           <p>Included at the start of every new chat and app.</p>
           <textarea id="instructions" aria-label="Your instructions" rows={4} placeholder="For example: keep answers short, and explain technical words." value={s.instructions} onChange={(e) => s.update({ instructions: e.target.value })} />
         </section>
+    ),
+    look: (
         <section>
           <h2>Appearance</h2>
           <div className="seg left" role="group" aria-label="Appearance">{(['system', 'light', 'dark'] as const).map((t) => <button key={t} aria-pressed={s.theme === t} onClick={() => s.update({ theme: t })}>{{ system: 'Match device', light: 'Light', dark: 'Dark' }[t]}</button>)}</div>
         </section>
-      </div></div>
+    ),
+  }
+  return (
+    <div className="page">
+      <header className="top"><h1>Settings</h1></header>
+      <div className="split">
+        {/* On phones there is no room for this, and everything is on one page. */}
+        <nav className="set-menu" aria-label="Settings">{PARTS.map(([id, label, Icon]) => <button key={id} aria-current={part === id ? 'page' : undefined} onClick={() => setPart(id)}><Icon size={18} /> {label}</button>)}</nav>
+        <div className="scroller" ref={scroller}><div className="settings">{PARTS.map(([id]) => <div key={id} data-on={part === id || undefined}>{parts[id]}</div>)}</div></div>
+      </div>
       {open && <KeySheet p={open} onClose={() => setOpen(undefined)} />}
       {github && <GithubSheet onClose={() => setGithub(false)} />}
       {adding && <CustomSheet onClose={() => setAdding(false)} />}

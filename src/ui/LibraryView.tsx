@@ -1,8 +1,9 @@
-import { Download, Music, Pencil, Trash2 } from 'lucide-react'
+import { Download, Music, Pencil, Sparkles, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { safeName, saveFile } from '../lib/files'
 import { errorText, extForType } from '../lib/util'
 import type { MediaKind } from '../providers/types'
+import { useCreations } from '../store/creations'
 import { useEdits } from '../store/edits'
 import { loadBlob, useMedia, type Asset } from '../store/media'
 import { CopyButton, Spinner } from './bits'
@@ -63,6 +64,8 @@ export function AssetCard({ a }: { a: Asset }) {
   const edit: Task | null = a.url ? null : a.kind === 'image' ? 'image-edit' : a.kind === 'video' ? 'studio' : null
   const use = (task: Task) => {
     useEdits.getState().open(null)
+    // From the library it starts something new. In Create it carries on the conversation.
+    if (useNav.getState().tab !== 'create' || task === 'studio') useCreations.getState().open(null)
     useHandoff.getState().set({ task, asset: a })
     useNav.getState().go('create')
   }
@@ -86,7 +89,7 @@ export function AssetCard({ a }: { a: Asset }) {
         <div className="row">
           {a.kind === 'text' && <CopyButton text={a.text ?? ''} />}
           {edit && <button className="text" onClick={() => use(edit)}><Pencil size={14} /> Edit</button>}
-          {a.kind === 'image' && !a.url && <button className="text" onClick={() => use('image-to-video')}>Animate</button>}
+          {a.kind === 'image' && !a.url && <button className="text" onClick={() => use('image-to-video')}><Sparkles size={14} /> Animate</button>}
           <button className="icon" aria-label="Save" title="Save" onClick={() => void save()}><Download size={17} /></button>
           <button className="icon" aria-label="Delete" title="Delete" onClick={() => confirm('Delete this from your library? This cannot be undone.') && void useMedia.getState().remove(a.id)}><Trash2 size={17} /></button>
         </div>

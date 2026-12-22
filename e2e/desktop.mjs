@@ -83,6 +83,10 @@ const launch = async () => {
 }
 const go = (page, label) => page.locator('nav[aria-label="Main"]:visible').getByRole('button', { name: label, exact: true }).click()
 
+const settings = async (page, part) => {
+  await go(page, 'Settings')
+  await page.locator('nav[aria-label="Settings"]').getByRole('button', { name: part, exact: true }).click()
+}
 let failed
 let { app, page } = await launch()
 try {
@@ -211,9 +215,9 @@ try {
     globalThis.boxes = []
     dialog.showMessageBox = async (_w, o) => (globalThis.boxes.push(o.message), { response: 0 })
   })
-  await go(page, 'Settings')
-  await page.getByRole('button', { name: 'Add extension' }).click()
-  await page.getByRole('button', { name: 'On this computer', exact: true }).click()
+  await settings(page, 'MCP servers')
+  await page.getByRole('button', { name: 'Add custom MCP server' }).click()
+  await page.getByRole('button', { name: 'Program', exact: true }).click()
   await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Local birds')
   await page.getByRole('textbox', { name: 'Command' }).fill(mcp)
   await page.getByLabel(/^Key/).fill(' tweet')
@@ -232,9 +236,9 @@ try {
   const did = seen.at(-1).body.messages.filter((m) => m.role === 'tool').map((m) => m.content)
   assert.equal(did[0], 'look_up got {"q":"owl"}tweet')
   assert.equal(did[1].split(/\r?\n/)[0].toLowerCase(), realpathSync.native(homedir()).toLowerCase())
-  assert.deepEqual(await app.evaluate(() => globalThis.boxes), ['Let this extension run on this computer?', 'Let Asaf do tasks in your home folder?'])
+  assert.deepEqual(await app.evaluate(() => globalThis.boxes), ['Let this MCP server run on this computer?', 'Let Asaf do tasks in your home folder?'])
   // A model from a link, running on this computer.
-  await go(page, 'Settings')
+  await settings(page, 'Offline models')
   await page.getByLabel(/Model link/).fill(`http://127.0.0.1:${api.address().port}/files/tiny-model.gguf`)
   await page.getByRole('button', { name: 'Find model' }).click()
   await page.getByRole('button', { name: /^Download/ }).last().click()
@@ -265,7 +269,7 @@ try {
   if (stored.sealed) assert.ok(!stored.data.includes('SECRET-KEY'))
   console.log(`keys on disk: ${stored.sealed ? 'encrypted' : 'not encrypted (this computer has no keyring)'}`)
   ;({ app, page } = await launch())
-  await go(page, 'Settings')
+  await settings(page, 'API keys')
   await page.getByText('1 model').waitFor()
   await go(page, 'Build')
   await page.getByRole('button', { name: 'Say hello' }).first().waitFor()

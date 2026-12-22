@@ -3,6 +3,7 @@ import type { Conversation } from './chats'
 import type { Project } from './projects'
 import type { Asset, Job } from './media'
 import type { VideoEdit } from './edits'
+import type { Creation } from './creations'
 
 interface Schema extends DBSchema {
   chats: { key: string; value: Conversation }
@@ -14,10 +15,13 @@ interface Schema extends DBSchema {
   /** .git data for projects kept inside the app, keyed by [project, path]. */
   gitdata: { key: [string, string]; value: Uint8Array }
   edits: { key: string; value: VideoEdit }
+  /** Conversations in Create. */
+  creations: { key: string; value: Creation }
 }
 
-export const db = openDB<Schema>('asaf', 2, {
+export const db = openDB<Schema>('asaf', 3, {
   upgrade(d, from) {
+    if (from < 3) d.createObjectStore('creations', { keyPath: 'id' })
     if (from < 2) {
       d.createObjectStore('gitdata')
       d.createObjectStore('edits', { keyPath: 'id' })

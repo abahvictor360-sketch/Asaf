@@ -22,6 +22,8 @@ export interface Asset {
   provider: string
   model: string
   createdAt: number
+  /** The job that made it. */
+  job?: string
 }
 
 export interface Job {
@@ -77,7 +79,7 @@ export const useMedia = create<MediaState>((set, get) => {
     for (const o of outputs) {
       const id = uid()
       const blob = o.blob ?? (o.url ? await download(o.url) : null)
-      const asset: Asset = { id, kind: o.kind, type: blob?.type ?? '', prompt: job.prompt, task: job.task, provider: job.provider, model: job.model, createdAt: Date.now(), ...(o.text != null ? { text: o.text } : {}), ...(!blob && o.url ? { url: o.url } : {}) }
+      const asset: Asset = { id, kind: o.kind, type: blob?.type ?? '', prompt: job.prompt, task: job.task, provider: job.provider, model: job.model, job: job.id, createdAt: Date.now(), ...(o.text != null ? { text: o.text } : {}), ...(!blob && o.url ? { url: o.url } : {}) }
       if (blob) await store.put('blobs', blob, id)
       await store.put('assets', asset)
       set((s) => ({ assets: [asset, ...s.assets] }))

@@ -12,7 +12,7 @@ One app for every AI. Add your own API key in **Settings**, then chat, build app
 | **Build** | Describe an app or website and watch it being written and run. Work in a folder on the device or a GitHub repository, with an editor, a terminal, commit and push. It can make pictures, video and sound for the site as it goes |
 | **Create** | Create, edit and animate pictures, create and edit video, speech, music, sound effects, change a voice, remove noise, transcribe. **Edit video** cuts, crops and captions raw clips from a request, on the device |
 | **Library** | Everything you created, ready to save, share, edit again or add to a project |
-| **Settings** | Keys, offline models, environment variables, skills, extensions, GitHub |
+| **Settings** | Keys, offline models, environment variables, skills, MCP servers, GitHub |
 
 The Create screen only offers what your keys can do.
 
@@ -32,9 +32,11 @@ Set them for one project (the key button in Build) or for every project (Setting
 
 **Build → Open a website**, or type an address above any project's preview. A port number such as `3000` opens a site running on the same computer. On a phone, use the computer's network address, such as `192.168.1.20:5173`. The computer and phone apps show any site. In the browser version, sites that refuse to open inside another page stay empty and need a new tab.
 
-### Skills and extensions
+### Skills and MCP servers
 
-135 community skills are included; their authors and licences are in `public/skills/LICENSES.txt`. Add more from a file, a folder or a GitHub repository. Extensions are MCP servers.
+135 community skills are included; their authors and licences are in `public/skills/LICENSES.txt`. Add more from a file, a folder or a GitHub repository. 
+
+MCP servers give every model new tools. Notion, Linear, GitHub, Hugging Face, Context7 and DeepWiki are ready to add. For any other, give its address or paste the setup text from its page (the `mcpServers` block made for Claude, Cursor or VS Code). Keys, several headers or variables, and signing in through the browser all work. Servers that are programs need the desktop app.
 
 ## Run it
 

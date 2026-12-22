@@ -1,7 +1,9 @@
-import { Client, StreamableHTTPClientTransport, type JSONRPCMessage, type Transport } from '@modelcontextprotocol/client'
+import { Client, SSEClientTransport, StreamableHTTPClientTransport, type JSONRPCMessage, type Transport } from '@modelcontextprotocol/client'
 import { desk, isNative } from '../lib/platform'
 import { send } from '../lib/transport'
 import type { Extension, RemoteTool } from './extensions'
+import { listen, Login, loginId } from './signin'
+import { useSettings } from '../store/settings'
 
 /** Extensions speak the Model Context Protocol, the same one Claude, ChatGPT and others use. */
 const clients = new Map<string, Promise<Client>>()
@@ -48,38 +50,95 @@ class ProgramTransport implements Transport {
   }
 }
 
-function open(x: Extension, secret: string): Promise<Client> {
-  return (async () => {
-    // Asks the server which version of the protocol it speaks, so old and new ones both work.
-    const client = new Client({ name: 'Asaf', version: '1.0.0' }, { versionNegotiation: { mode: 'auto' } })
-    client.onclose = () => clients.delete(x.id)
-    if (x.command) {
-      const t = new ProgramTransport(x.command, secret && x.header ? { [x.header]: secret } : {})
-      try {
-        await client.connect(t, { timeout: 120_000 })
-      } catch (e) {
-        throw new Error(`The program did not start properly. ${t.said || (e as Error).message}`)
-      }
-      return client
-    }
-    const header = x.header || 'Authorization'
-    const t = new StreamableHTTPClientTransport(new URL(x.url!), {
-      requestInit: secret ? { headers: { [header]: header === 'Authorization' && !/\s/.test(secret) ? `Bearer ${secret}` : secret } } : undefined,
-      fetch: (url, init) => {
-        // Native networking answers in one piece, so it cannot hold a listening stream open.
-        if (isNative && (init?.method ?? 'GET') === 'GET') return Promise.resolve(new Response(null, { status: 405 }))
-        return send(String(url), init ?? {}, { browserOk: !isNative })
-      },
-    })
-    await client.connect(t, { timeout: 30_000 })
-    return client
-  })()
+/** Present while someone is there to sign in. */
+interface Setup {
+  onSignIn(page: string): void
+  signal: AbortSignal
+}
+const values = (x: Extension, secret: string): Record<string, string> => {
+  const all: Record<string, string> = x.vars ? JSON.parse(secret || '{}') : secret ? { [x.header || (x.command ? '' : 'Authorization')]: secret } : {}
+  return Object.fromEntries(Object.entries(all).filter(([k, v]) => k && v).map(([k, v]) => [k, !x.command && k.toLowerCase() === 'authorization' && !/\s/.test(v) ? `Bearer ${v}` : v]))
+}
+const fresh = (x: Extension) => {
+  // Asks the server which version of the protocol it speaks, so old and new ones both work.
+  const client = new Client({ name: 'Asaf', version: '1.0.0' }, { versionNegotiation: { mode: 'auto' } })
+  client.onclose = () => clients.delete(x.id)
+  return client
 }
 
-export function clientFor(x: Extension, secret: string): Promise<Client> {
+async function open(x: Extension, secret: string, setup?: Setup): Promise<Client> {
+  const given = values(x, secret)
+  if (x.command) {
+    const t = new ProgramTransport(x.command, given)
+    const client = fresh(x)
+    try {
+      await client.connect(t, { timeout: 120_000 })
+    } catch (e) {
+      throw new Error(`The program did not start properly. ${t.said || (e as Error).message}`)
+    }
+    return client
+  }
+  const keyed = Object.keys(given).some((k) => k.toLowerCase() === 'authorization')
+  let refused = 0
+  const reach = async (url: string | URL, init?: RequestInit) => {
+    const streams = (init?.method ?? 'GET') === 'GET' && /event-stream/.test(new Headers(init?.headers).get('accept') ?? '')
+    // Native networking answers in one piece, so it cannot hold a listening stream open.
+    if (isNative && streams) return new Response(null, { status: 405 })
+    const res = await send(String(url), init ?? {}, { browserOk: !isNative })
+    if (String(url) === x.url) refused = res.ok ? 0 : res.status
+    return res
+  }
+  const options = (login?: Login) => ({ requestInit: { headers: given }, fetch: reach, ...(login ? { authProvider: login } : {}) })
+  const connect = async (login?: Login) => {
+    const client = fresh(x)
+    const t = new StreamableHTTPClientTransport(new URL(x.url!), options(login))
+    try {
+      await client.connect(t, { timeout: 30_000 })
+      return client
+    } catch (e) {
+      if (![400, 404, 405].includes(refused)) throw e
+      // Older servers use another way to talk, which needs a stream.
+      const old = fresh(x)
+      const fetch = (url: string | URL, init?: RequestInit) => send(String(url), init ?? {}, { browserOk: true })
+      await old.connect(new SSEClientTransport(new URL(x.url!), { ...options(login), fetch }), { timeout: 30_000 }).catch(() => {
+        throw e
+      })
+      return old
+    }
+  }
+  try {
+    return await connect(!keyed && useSettings.getState().keys[loginId(x.id)] ? new Login(x.id) : undefined)
+  } catch (e) {
+    if (refused !== 401 || keyed) throw e
+    if (!setup) throw new Error(`You need to sign in to ${x.name} again. In Settings, under MCP servers, press Reconnect next to it.`)
+  }
+  return signIn(x, setup, options, connect)
+}
+
+async function signIn(x: Extension, { onSignIn, signal }: Setup, options: (l: Login) => object, connect: (l: Login) => Promise<Client>): Promise<Client> {
+  const back = await listen()
+  try {
+    const login = new Login(x.id, back)
+    const t = new StreamableHTTPClientTransport(new URL(x.url!), options(login))
+    // Asking without a sign-in makes the library work out where to sign in.
+    await fresh(x).connect(t, { timeout: 30_000 }).catch((e) => {
+      if (!login.page) throw new Error(`This server needs a key, or a sign-in that Asaf could not start. ${(e as Error).message}`)
+    })
+    signal.throwIfAborted()
+    onSignIn(login.page!)
+    const p = await Promise.race([back.answer, new Promise<never>((_, no) => signal.addEventListener('abort', () => no(signal.reason), { once: true }))])
+    if (p.get('error') || !p.get('code')) throw new Error(`You were not signed in. ${p.get('error_description') ?? p.get('error') ?? ''}`)
+    await t.finishAuth(p)
+    return await connect(login)
+  } finally {
+    back.stop()
+  }
+}
+
+export function clientFor(x: Extension, secret: string, setup?: Setup): Promise<Client> {
   let c = clients.get(x.id)
   if (!c) {
-    c = open(x, secret)
+    c = open(x, secret, setup)
     clients.set(x.id, c)
     c.catch(() => clients.delete(x.id))
   }

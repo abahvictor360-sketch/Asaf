@@ -89,7 +89,7 @@ export default defineConfig({
         // The engine for offline models is large, so it is kept only once someone downloads a model.
         runtimeCaching: [{ urlPattern: /\/assets\/wllama[^/]*\.wasm$/, handler: 'CacheFirst', options: { cacheName: 'offline-engine', expiration: { maxEntries: 2 } } }],
         maximumFileSizeToCacheInBytes: 4_000_000,
-        navigateFallbackDenylist: [/\/preview\.html/, /\/api\//],
+        navigateFallbackDenylist: [/\/preview\.html/, /\/signed-in\.html/, /\/api\//],
       },
     }),
   ],

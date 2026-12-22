@@ -7,6 +7,7 @@ const { readFileSync, writeFileSync, renameSync } = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const crypto = require('node:crypto')
+const http = require('node:http')
 
 const WIN = process.platform === 'win32'
 const registry = () => path.join(app.getPath('userData'), 'folders.json')
@@ -140,6 +141,7 @@ async function start(cwd, file, args, env, { timeout, background, key, shell, wi
 
 const terminals = new Map()
 const extensions = new Map()
+let signIn
 let blocker
 /** Ask once, outside the page, before the app may do something new on this computer. */
 async function agree(key, message, detail) {
@@ -192,10 +194,32 @@ module.exports = (send) => ({
     })
     n.show()
   },
+  /** Wait for the browser to come back after signing in to an extension. */
+  async signInStart() {
+    signIn?.stop()
+    let done
+    const answer = new Promise((ok) => (done = ok))
+    const server = http.createServer((req, res) => {
+      const u = new URL(req.url, 'http://127.0.0.1')
+      if (u.pathname !== '/callback') return res.writeHead(404).end()
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'referrer-policy': 'no-referrer' }).end('<!doctype html><title>Asaf</title><body style="font:20px system-ui;text-align:center;padding:20vh 24px">You can close this page and go back to Asaf.')
+      done(u.search)
+    })
+    await new Promise((ok, no) => server.once('error', no).listen(0, '127.0.0.1', ok))
+    signIn = { answer, stop: () => (server.close(), done('')) }
+    return server.address().port
+  },
+  async signInWait() {
+    return signIn ? signIn.answer : ''
+  },
+  async signInStop() {
+    signIn?.stop()
+    signIn = undefined
+  },
   /** Start an extension: a program that talks in lines of JSON. */
   async extStart(command, env) {
     if (typeof command !== 'string' || !command.trim() || /[\r\n\0]/.test(command)) throw new Error('This command cannot be used.')
-    await agree(`ext:${command}`, 'Let this extension run on this computer?', `${command}\n\nIt is a program, and can do anything you can do on this computer. Allow it only if you trust who made it.`)
+    await agree(`ext:${command}`, 'Let this MCP server run on this computer?', `${command}\n\nIt is a program, and can do anything you can do on this computer. Allow it only if you trust who made it.`)
     const key = crypto.randomUUID()
     const child = spawn(command, { shell: true, cwd: os.homedir(), env: { ...(await shellEnv()), ...env }, detached: !WIN, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
     extensions.set(key, child)

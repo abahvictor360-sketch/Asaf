@@ -24,7 +24,7 @@ const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mP8z8BQz0A
 
 /** Stand-ins for the services, checking what the app sends. */
 async function mock(page, state) {
-  await page.route(/^https:\/\//, async (route) => {
+  await page.context().route(/^https:\/\//, async (route) => {
     const req = route.request()
     const u = new URL(req.url())
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors })
@@ -37,6 +37,22 @@ async function mock(page, state) {
       if (u.pathname === '/user/repos' && req.method() === 'POST') return json(route, { clone_url: 'https://github.com/me/fresh.git', asked: state.created.push(req.postDataJSON()) }, 201)
       if (u.pathname === '/user/repos') return json(route, [{ full_name: 'me/site', private: true, description: 'My site' }])
       return json(route, { message: 'Not Found' }, 404)
+    }
+    if (u.host === 'nests.example') {
+      const at = 'https://nests.example'
+      if (u.pathname === '/.well-known/oauth-protected-resource/mcp' || u.pathname === '/.well-known/oauth-protected-resource') return json(route, { resource: `${at}/mcp`, authorization_servers: [at] })
+      if (u.pathname === '/.well-known/oauth-authorization-server') return json(route, { issuer: at, authorization_endpoint: `${at}/authorize`, token_endpoint: `${at}/token`, registration_endpoint: `${at}/register`, response_types_supported: ['code'], grant_types_supported: ['authorization_code', 'refresh_token'], code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: ['none'] })
+      if (u.pathname === '/register') return json(route, { ...req.postDataJSON(), client_id: 'asaf-1' }, 201)
+      if (u.pathname === '/authorize') return route.fulfill({ contentType: 'text/html', body: `<script>location.href=${JSON.stringify(`${u.searchParams.get('redirect_uri')}?code=abc&state=${encodeURIComponent(u.searchParams.get('state'))}`)}</script>` })
+      if (u.pathname === '/token') {
+        state.signedIn = Object.fromEntries(new URLSearchParams(req.postData()))
+        return json(route, { access_token: state.nestToken ?? 'first', token_type: 'Bearer', refresh_token: 'again', expires_in: 3600 })
+      }
+      if (u.pathname !== '/mcp') return json(route, {}, 404)
+      if (req.headers().authorization !== `Bearer ${state.nestToken ?? 'first'}`) return route.fulfill({ status: 401, headers: { ...cors, 'access-control-expose-headers': 'www-authenticate', 'www-authenticate': `Bearer resource_metadata="${at}/.well-known/oauth-protected-resource/mcp"` } })
+      if (req.method() !== 'POST') return route.fulfill({ status: 405, headers: cors })
+      const a = answer(req.postDataJSON())
+      return a ? json(route, a) : route.fulfill({ status: 202, headers: cors })
     }
     if (u.host === 'birds.example') {
       if (req.headers()['x-bird'] !== 'seed') return json(route, { error: 'no' }, 401)
@@ -129,15 +145,22 @@ async function session(name, options, run) {
   await page.goto(url)
   const shot = async (n) => SHOTS && page.screenshot({ path: `${SHOTS}/${name}-${n}.png` })
   const go = (label) => page.locator('nav[aria-label="Main"]:visible').getByRole('button', { name: label, exact: true }).click()
-  const connect = async (provider, key) => {
+  /** Tablets and computers show one part of Settings at a time. */
+  const settings = async (part) => {
     await go('Settings')
+    await page.getByRole('heading', { name: 'Settings', level: 1 }).waitFor()
+    const menu = page.locator('nav[aria-label="Settings"]').getByRole('button', { name: part, exact: true })
+    if (await menu.isVisible()) await menu.click()
+  }
+  const connect = async (provider, key) => {
+    await settings('API keys')
     await page.getByRole('button', { name: new RegExp(`^${provider}`) }).click()
     await page.getByLabel(/API key|Replace key/).fill(key)
     await page.getByRole('button', { name: 'Check and save' }).click()
   }
   const close = () => page.getByRole('button', { name: 'Close', exact: true }).click()
   try {
-    await run({ page, state, shot, go, connect, close })
+    await run({ page, state, shot, go, connect, settings, close })
     assert.deepEqual(problems, [], `${name}: page errors`)
     const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
     assert.ok(wide <= 0, `${name}: page scrolls sideways by ${wide}px`)
@@ -162,7 +185,7 @@ const APP = [
 ]
 
 const flows = [
-  session('desktop-chat', { viewport: { width: 1280, height: 800 } }, async ({ page, state, shot, go, connect, close }) => {
+  session('desktop-chat', { viewport: { width: 1280, height: 800 } }, async ({ page, state, shot, go, connect, settings, close }) => {
     await page.getByText('Add an API key to start').waitFor()
     await connect('Anthropic', 'bad')
     await page.getByText(/invalid x-api-key/).waitFor()
@@ -204,7 +227,7 @@ const flows = [
     await page.locator('.history').getByText('How do I reverse a string?').click()
     await page.getByText('From DeepSeek').waitFor()
   }),
-  session('desktop-build', { viewport: { width: 1280, height: 800 } }, async ({ page, state, shot, go, connect, close }) => {
+  session('desktop-build', { viewport: { width: 1280, height: 800 } }, async ({ page, state, shot, go, connect, settings, close }) => {
     await connect('Anthropic', 'good')
     await page.getByText('Connected with the key').waitFor()
     await close()
@@ -239,7 +262,7 @@ const flows = [
     await page.getByText('No files yet.').waitFor()
     assert.equal(await page.locator('.cm-editor').count(), 0)
   }),
-  session('phone', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }, async ({ page, state, shot, go, connect, close }) => {
+  session('phone', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }, async ({ page, state, shot, go, connect, settings, close }) => {
     await shot('welcome')
     await connect('Anthropic', 'good')
     await page.getByText('Connected with the key').waitFor()
@@ -249,23 +272,48 @@ const flows = [
     await page.getByText('Connected with the key').waitFor()
     await close()
     await go('Create')
+    const box = page.locator('.composer textarea')
+    const sendIt = () => page.getByRole('button', { name: 'Send' }).click()
+    await shot('create-start')
     await page.getByLabel('Describe the picture').fill('A red kite over the sea')
-    await shot('create')
-    await page.getByRole('button', { name: 'Create picture' }).last().click()
+    await sendIt()
     await page.locator('.asset img').waitFor()
     assert.deepEqual(state.google[0].generationConfig.responseModalities, ['TEXT', 'IMAGE'])
+    await page.getByRole('heading', { name: 'A red kite over the sea', level: 1 }).waitFor()
+    // Something made earlier can be changed, in the same conversation.
     await page.locator('.asset').getByRole('button', { name: 'Edit' }).click()
-    await page.locator('.thumb img').waitFor()
-    await page.getByLabel('What should change?').fill('Make it blue')
-    await page.getByRole('button', { name: 'Edit picture' }).last().click()
+    await page.locator('.composer .chip img').waitFor()
+    await box.fill('Make it blue')
+    await sendIt()
     await page.locator('.asset').nth(1).waitFor()
     assert.equal(state.google[1].contents[0].parts[0].inlineData.data, PNG)
-    // A video keeps going when the app is closed and reopened.
-    await page.getByRole('button', { name: 'Create video' }).first().click()
-    await page.getByLabel(/Describe the scene/).fill('Waves')
-    await page.getByRole('button', { name: 'Create video' }).last().click()
+    await page.locator('.refs img').waitFor()
+    // Pictures added with the paperclip are used as references, without choosing anything else.
+    await page.locator('.composer input[type=file]').setInputFiles(['one', 'two'].map((n) => ({ name: `${n}.png`, mimeType: 'image/png', buffer: Buffer.from(PNG, 'base64') })))
+    await page.locator('.composer .chip img').nth(1).waitFor()
+    await box.fill('Put these two together')
+    await shot('create-refs')
+    await sendIt()
+    await page.locator('.asset').nth(2).waitFor()
+    assert.equal(state.google[2].contents[0].parts.filter((p) => p.inlineData).length, 2)
+    await page.waitForTimeout(400)
+    await shot('create')
+    // Animating needs no words. A video keeps going when the app is closed and reopened.
+    await page.locator('.asset').last().getByRole('button', { name: 'Animate' }).click()
+    await page.locator('.composer .chip img').waitFor()
+    await page.getByLabel('Say how it should move').waitFor()
+    await sendIt()
+    await page.getByText('Making your video.').waitFor()
+    await shot('create-animating')
     await page.waitForFunction(() => new Promise((ok) => { const r = indexedDB.open('asaf'); r.onsuccess = () => { const q = r.result.transaction('jobs').objectStore('jobs').getAll(); q.onsuccess = () => ok(q.result.some((j) => j.ref)) } }))
     await page.reload()
+    await go('Create')
+    await page.getByRole('button', { name: 'Open history' }).click()
+    await page.locator('.history').getByText('A red kite over the sea').click()
+    await page.locator('.made video').waitFor({ timeout: 20000 })
+    await page.waitForTimeout(400)
+    await shot('create-done')
+    assert.ok(await page.locator('.scroller').evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 80), 'opens at the newest one')
     await go('Library')
     await page.locator('.asset video').waitFor({ timeout: 20000 })
     await shot('library')
@@ -279,7 +327,7 @@ const flows = [
     await page.frameLocator('iframe[title="App preview"]').getByText('Count 3').waitFor()
     await shot('preview')
   }),
-  session('tablet-dark', { viewport: { width: 820, height: 1180 }, hasTouch: true, colorScheme: 'dark' }, async ({ page, state, shot, go, connect, close }) => {
+  session('tablet-dark', { viewport: { width: 820, height: 1180 }, hasTouch: true, colorScheme: 'dark' }, async ({ page, state, shot, go, connect, settings, close }) => {
     await connect('Anthropic', 'good')
     await page.getByText('Connected with the key').waitFor()
     await close()
@@ -298,7 +346,7 @@ const flows = [
     await page.getByLabel('Describe the picture').waitFor()
     await shot('create')
   }),
-  session('folder', { viewport: { width: 1280, height: 800 } }, async ({ page, state, shot, go, connect, close }) => {
+  session('folder', { viewport: { width: 1280, height: 800 } }, async ({ page, state, shot, go, connect, settings, close }) => {
     // A browser-private folder has the same interface as one picked from the disk.
     await page.evaluate(async () => {
       const root = await navigator.storage.getDirectory()
@@ -355,8 +403,8 @@ const flows = [
     await page.getByText('What should we build?').waitFor()
     assert.equal(await disk('notes.md'), '# From elsewhere')
   }),
-  session('github-tablet', { viewport: { width: 1180, height: 820 }, hasTouch: true }, async ({ page, state, shot, go, connect, close }) => {
-    await go('Settings')
+  session('github-tablet', { viewport: { width: 1180, height: 820 }, hasTouch: true }, async ({ page, state, shot, go, connect, settings, close }) => {
+    await settings('GitHub')
     await page.getByRole('button', { name: /GitHub account/ }).click()
     await page.getByRole('textbox', { name: 'Token' }).fill('nope')
     await page.getByRole('button', { name: 'Link GitHub' }).click()
@@ -417,7 +465,7 @@ const flows = [
     assert.deepEqual([state.created[0].name, state.created[0].private], ['fresh', true])
     assert.match(host.log('me/fresh'), /\|7\+me@users/)
   }),
-  session('skills', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }, async ({ page, state, shot, go, connect, close }) => {
+  session('skills', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }, async ({ page, state, shot, go, connect, settings, close }) => {
     await connect('Anthropic', 'good')
     await page.getByText('Connected with the key').waitFor()
     await close()
@@ -438,7 +486,7 @@ const flows = [
     assert.match(results(state.anthropic[1])[0], /Use 5-7-5[\s\S]*rules\.md/)
     assert.equal(results(state.anthropic[2])[0], 'No rhymes.')
     // Skills that come with the app: found, turned on, and read when used.
-    await go('Settings')
+    await settings('Skills')
     await page.getByText('ui-ux-pro-max', { exact: true }).first().waitFor()
     await page.getByLabel('Find a skill').fill('scroll-world')
     await page.locator('.skills').getByRole('checkbox').check()
@@ -464,7 +512,7 @@ const flows = [
       assert.equal(await page.getByText('.asaf-skills', { exact: true }).count(), 0)
     }
   }),
-  session('tasks', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }, async ({ page, state, shot, go, connect, close }) => {
+  session('tasks', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }, async ({ page, state, shot, go, connect, settings, close }) => {
     await page.evaluate(async () => {
       const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('papers', { create: true })
       for (const [n, t] of [['bill.txt', 'Pay 40'], ['old.txt', 'x'], ['.env', 'K=1']]) {
@@ -484,14 +532,35 @@ const flows = [
     await connect('Anthropic', 'good')
     await page.getByText('Connected with the key').waitFor()
     await close()
-    // An extension that needs a key.
-    await page.getByRole('button', { name: 'Add extension' }).click()
+    // An MCP server that needs a sign-in, then one that needs a key.
+    await settings('MCP servers')
+    await page.getByRole('button', { name: 'Add MCP server', exact: true }).click()
+    await shot('mcp')
+    await close()
+    await page.getByRole('button', { name: 'Add custom MCP server' }).click()
+    await page.getByRole('button', { name: 'Setup text' }).click()
+    await page.getByLabel(/^Setup text/).fill('{"mcpServers":{"Nests":{"command":"npx","args":["-y","mcp-remote","https://nests.example/mcp"]}}}')
+    await page.getByRole('button', { name: 'Next' }).click()
+    await page.getByRole('button', { name: 'Connect' }).click()
+    const popup = page.context().waitForEvent('page')
+    await page.getByRole('link', { name: 'Sign in to Nests' }).click()
+    await popup
+    await page.getByText('2 tools: look_up, change.it').waitFor()
+    assert.equal(state.signedIn.code_verifier.length > 40 && state.signedIn.redirect_uri.endsWith('/signed-in.html'), true)
+    // It stays signed in, and can be renewed.
+    state.nestToken = 'second'
+    await page.getByRole('button', { name: 'Reconnect Nests' }).click()
+    await page.getByRole('dialog').waitFor({ state: 'detached' })
+    assert.equal(state.signedIn.grant_type, 'refresh_token')
+    await page.getByRole('button', { name: 'Remove Nests' }).click()
+    await page.getByText('2 tools: look_up, change.it').waitFor({ state: 'detached' })
+    await page.getByRole('button', { name: 'Add custom MCP server' }).click()
     await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Birds')
     await page.getByRole('textbox', { name: 'Address' }).fill('https://birds.example/mcp')
     await page.getByLabel(/^Key/).fill('wrong')
     await page.getByLabel('Header the key goes in').fill('x-bird')
     await page.getByRole('button', { name: 'Connect' }).click()
-    await page.getByText('This extension needs a valid key.').waitFor()
+    await page.getByText('This server needs a valid key.').waitFor()
     await shot('extension')
     await page.getByLabel(/^Key/).fill('seed')
     await page.getByRole('button', { name: 'Connect' }).click()
@@ -548,7 +617,7 @@ const flows = [
     await hide('visible')
     await page.getByText('Back again.').waitFor()
   }),
-  session('video', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }, async ({ page, state, shot, go, connect, close }) => {
+  session('video', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }, async ({ page, state, shot, go, connect, settings, close }) => {
     await connect('Anthropic', 'good')
     await page.getByText('Connected with the key').waitFor()
     await close()
@@ -577,7 +646,7 @@ const flows = [
       return [...new Uint8Array(await new Blob(parts).arrayBuffer())]
     })
     await go('Create')
-    await page.getByRole('button', { name: 'Edit video', exact: true }).click()
+    await page.getByRole('button', { name: /^Edit video/ }).click()
     await shot('start')
     await page.locator('.studio input[type=file]').setInputFiles({ name: 'beach.webm', mimeType: 'video/webm', buffer: Buffer.from(clip) })
     await page.locator('.studio .chip').getByText('beach.webm').waitFor()
@@ -611,8 +680,8 @@ const flows = [
   }),
 ]
 flows.push(
-  session('offline-model', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }, async ({ page, state, shot, go }) => {
-    await go('Settings')
+  session('offline-model', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }, async ({ page, state, shot, go, settings }) => {
+    await settings('Offline models')
     const mine = page.getByRole('list', { name: 'Your offline models' })
     const link = page.getByLabel(/Model link/)
     await page.getByRole('heading', { name: 'Offline models' }).scrollIntoViewIfNeeded()
@@ -684,7 +753,7 @@ flows.push(
     await page.getByRole('button', { name: 'Close', exact: true }).tap()
     await page.getByText('What should we build?').waitFor()
   }),
-  session('site-media', { viewport: { width: 1280, height: 800 } }, async ({ page, state, shot, go, connect, close }) => {
+  session('site-media', { viewport: { width: 1280, height: 800 } }, async ({ page, state, shot, go, connect, settings, close }) => {
     await connect('Anthropic', 'good')
     await page.locator('.good').waitFor()
     await close()
@@ -741,13 +810,13 @@ flows.push(
     await page.locator('.edit img').waitFor()
     await shot('code')
   }),
-  session('offline', { serviceWorkers: 'allow', viewport: { width: 1024, height: 768 } }, async ({ page, go }) => {
+  session('offline', { serviceWorkers: 'allow', viewport: { width: 1024, height: 768 } }, async ({ page, go, settings }) => {
     await page.evaluate(() => navigator.serviceWorker.ready)
     await page.reload()
     assert.ok(await page.evaluate(() => !!navigator.serviceWorker.controller))
     await page.context().setOffline(true)
     await page.reload()
-    await go('Settings')
+    await settings('API keys')
     await page.getByRole('heading', { name: 'API keys' }).waitFor()
   }),
 )

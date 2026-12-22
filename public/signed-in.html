@@ -1,0 +1,30 @@
+<!doctype html>
+<!-- Where a browser lands after signing in to an extension. Hands the answer to Asaf and nothing else:
+     to the app on a phone, or to the tab that asked. The answer is useless without the secret Asaf kept. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Back to Asaf</title>
+    <style>body { font: 18px/1.5 system-ui; display: grid; place-content: center; min-height: 90vh; margin: 0; padding: 24px; text-align: center; } h1 { font-size: 28px; margin: 0 0 8px; } a { display: inline-block; background: #d6391c; color: #fff; padding: 14px 22px; border-radius: 12px; text-decoration: none; font-weight: 600; } [hidden] { display: none; }</style>
+  </head>
+  <body>
+    <main><h1>Almost done</h1><p id="tab">You can close this page and go back to Asaf.</p><p id="app" hidden><a>Return to Asaf</a></p></main>
+    <script>
+      var q = location.search
+      history.replaceState(null, '', location.pathname)
+      if (/^app\./.test(new URLSearchParams(q).get('state') || '')) {
+        var to = 'com.asaf.app://signed-in' + q
+        document.getElementById('tab').hidden = true
+        document.getElementById('app').hidden = false
+        document.querySelector('a').href = to
+        location.href = to
+      } else {
+        new BroadcastChannel('asaf-signin').postMessage(q)
+        setTimeout(function () { window.close() }, 300)
+      }
+    </script>
+  </body>
+</html>

@@ -5,6 +5,7 @@ import { isNative } from '../lib/platform'
 import { useChats } from '../store/chats'
 import { keepData } from '../store/db'
 import { useMedia } from '../store/media'
+import { useCreations } from '../store/creations'
 import { useEdits } from '../store/edits'
 import { useSkills } from '../skills/skills'
 import { useExtensions } from '../extensions/extensions'
@@ -12,6 +13,7 @@ import { useProjects } from '../store/projects'
 import { useSettings } from '../store/settings'
 import { ChatView } from './ChatView'
 import { Logo, Spinner } from './bits'
+import { useHandoff } from './handoff'
 import { useNav, type Tab } from './nav'
 
 const BuildView = lazy(() => import('./BuildView').then((m) => ({ default: m.BuildView })))
@@ -38,7 +40,7 @@ export function App() {
     void (async () => {
       await useSettings.getState().load()
       await Promise.all([useSkills.getState().load(), useExtensions.getState().load()])
-      await Promise.all([useEdits.getState().load(), useChats.getState().load(), useProjects.getState().load(), useMedia.getState().load()])
+      await Promise.all([useCreations.getState().load(), useEdits.getState().load(), useChats.getState().load(), useProjects.getState().load(), useMedia.getState().load()])
       keepData()
     })().catch((e) => setError(`Asaf could not open its storage on this device. ${e?.message ?? e}`))
     if (!isNative) return
@@ -49,6 +51,7 @@ export function App() {
       else if (nav.drawer) nav.setDrawer(false)
       else if (nav.tab === 'build' && useProjects.getState().current) useProjects.getState().open(null)
       else if (nav.tab === 'create' && useEdits.getState().current) useEdits.getState().open(null)
+      else if (nav.tab === 'create' && useCreations.getState().current) useCreations.getState().open(null)
       else if (nav.tab !== 'chat') nav.go('chat')
       else void Native.minimizeApp()
     })
@@ -91,6 +94,10 @@ export function App() {
 }
 
 function History({ tab }: { tab: Tab }) {
+  return tab === 'create' ? <Creations /> : <Talks tab={tab} />
+}
+
+function Talks({ tab }: { tab: Tab }) {
   const chats = useChats()
   const projects = useProjects()
   const { go, setDrawer } = useNav()
@@ -111,6 +118,38 @@ function History({ tab }: { tab: Tab }) {
           <li key={x.id} data-on={(tab === 'build' || tab === 'chat') && store.current === x.id || undefined}>
             <button onClick={() => pick(x.id)}>{store.running[x.id] && <Spinner />}<span>{x.title}</span></button>
             <button className="icon" aria-label={`Delete ${x.title}`} onClick={() => confirm(build && projects.list.find((p) => p.id === x.id)?.folder ? `Remove “${x.title}” from Asaf? The folder and its files stay on your device.` : `Delete “${x.title}”? This cannot be undone.`) && void store.remove(x.id)}><Trash2 size={15} /></button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+/** Everything made in Create: pictures, video and sound, and edits of the person's own clips. */
+function Creations() {
+  const made = useCreations()
+  const edits = useEdits()
+  const jobs = useMedia((m) => m.jobs)
+  const setDrawer = useNav((n) => n.setDrawer)
+  const list = [
+    ...made.list.map((c) => ({ id: c.id, title: c.title, at: c.updatedAt, edit: false, on: made.current === c.id && !edits.current, busy: c.turns.some((t) => jobs.some((j) => j.id === t.job && j.status === 'running')) })),
+    ...edits.list.map((e) => ({ id: e.id, title: e.name, at: e.updatedAt, edit: true, on: edits.current === e.id, busy: !!edits.running[e.id] })),
+  ].sort((a, b) => b.at - a.at)
+  const pick = (id: string | null, edit = false) => {
+    edits.open(edit ? id : null)
+    made.open(edit ? null : id)
+    if (!id && useHandoff.getState().task === 'studio') useHandoff.getState().set({ task: 'image' })
+    setDrawer(false)
+  }
+  return (
+    <div className="history">
+      <div className="history-head"><h2>Creations</h2><button className="icon" aria-label="New creation" title="New creation" onClick={() => pick(null)}><Plus size={18} /></button></div>
+      {!list.length && <p className="quiet">What you make will be listed here.</p>}
+      <ul>
+        {list.map((x) => (
+          <li key={x.id} data-on={x.on || undefined}>
+            <button onClick={() => pick(x.id, x.edit)}>{x.busy && <Spinner />}<span>{x.title}</span></button>
+            <button className="icon" aria-label={`Delete ${x.title}`} onClick={() => confirm(x.edit ? `Delete “${x.title}” and its copy of the raw footage? Finished videos stay in your library.` : `Delete “${x.title}”? What you made stays in your library.`) && void (x.edit ? edits : made).remove(x.id)}><Trash2 size={15} /></button>
           </li>
         ))}
       </ul>

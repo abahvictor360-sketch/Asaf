@@ -88,7 +88,7 @@ export function ConnectFirst({ what, offline }: { what: string; offline?: boolea
       <KeyRound size={36} strokeWidth={1.5} />
       <h1>Add an API key to start</h1>
       <p>{what}{offline && ' Or download an offline model, which needs no key.'}</p>
-      <button className="primary" onClick={() => useNav.getState().go('settings')}>Open settings</button>
+      <button className="primary" onClick={() => useNav.getState().go('settings', 'keys')}>Open settings</button>
     </div>
   )
 }
@@ -158,12 +158,21 @@ interface ComposerProps {
   accept?: string
   initial?: string
   initialRaw?: File[]
+  /** Set both to keep the untouched files outside the box. */
+  raws?: File[]
+  onRaws?(files: File[]): void
+  /** Whether this can be sent, when that takes more than having something to send. */
+  ready?(text: string): boolean
+  note?: string
   /** Label for a large "add files" button, shown until something is added. */
   big?: string
 }
-export function Composer({ placeholder, busy, onSend, onStop, children, raw, accept, initial = '', initialRaw = [], big }: ComposerProps) {
+export function Composer({ placeholder, busy, onSend, onStop, children, raw, accept, initial = '', initialRaw = [], big, raws: outer, onRaws, ready, note }: ComposerProps) {
   const [text, setText] = useState(initial)
-  const [raws, setRaws] = useState<File[]>(initialRaw)
+  const [inner, setInner] = useState<File[]>(initialRaw)
+  const raws = outer ?? inner
+  const setRaws = onRaws ?? setInner
+  const can = ready ? ready(text.trim()) : !!(text.trim() || raws.length)
   const [files, setFiles] = useState<Attachment[]>([])
   const [error, setError] = useState('')
   const box = useRef<HTMLTextAreaElement>(null)
@@ -175,11 +184,11 @@ export function Composer({ placeholder, busy, onSend, onStop, children, raw, acc
   }, [text])
   const add = async (list: Iterable<File>) => {
     setError('')
-    for (const f of list) {
-      if (raw?.(f)) {
-        setRaws((x) => [...x, f])
-        continue
-      }
+    const all = [...list]
+    const whole = all.filter((f) => raw?.(f))
+    if (whole.length) setRaws([...raws, ...whole])
+    for (const f of all) {
+      if (whole.includes(f)) continue
       try {
         const a = await toAttachment(f)
         setFiles((x) => [...x, a])
@@ -189,7 +198,7 @@ export function Composer({ placeholder, busy, onSend, onStop, children, raw, acc
     }
   }
   const go = () => {
-    if (busy || (!text.trim() && !files.length && !raws.length)) return
+    if (busy || (!can && !files.length)) return
     onSend(text.trim(), files, raws)
     setRaws([])
     setText('')
@@ -204,7 +213,8 @@ export function Composer({ placeholder, busy, onSend, onStop, children, raw, acc
     >
       {error && <p className="err" role="alert">{error}</p>}
       {big && !raws.length && <button type="button" className="bigadd" onClick={() => input.current?.click()}><Paperclip size={20} /> {big}</button>}
-      {!!(files.length + raws.length) && <div className="chips">{raws.map((f, i) => <span className="chip" key={i}><Film size={16} /><span>{f.name}</span><button type="button" aria-label={`Remove ${f.name}`} onClick={() => setRaws((x) => x.filter((y) => y !== f))}><X size={14} /></button></span>)}{files.map((a) => <Chip key={a.id} a={a} onRemove={() => setFiles((x) => x.filter((f) => f !== a))} />)}</div>}
+      {!!(files.length + raws.length) && <div className="chips">{raws.map((f, i) => <span className="chip" key={i}>{f.type.startsWith('image/') ? <Thumb file={f} /> : <Film size={16} />}<span>{f.name}</span><button type="button" aria-label={`Remove ${f.name}`} onClick={() => setRaws(raws.filter((y) => y !== f))}><X size={14} /></button></span>)}{files.map((a) => <Chip key={a.id} a={a} onRemove={() => setFiles((x) => x.filter((f) => f !== a))} />)}</div>}
+      {note && <p className="hint">{note}</p>}
       <textarea
         ref={box}
         id="composer"
@@ -231,10 +241,20 @@ export function Composer({ placeholder, busy, onSend, onStop, children, raw, acc
         <button type="button" className="icon" aria-label="Attach files" title="Attach files" onClick={() => input.current?.click()}><Paperclip size={19} /></button>
         <input ref={input} type="file" accept={accept} multiple hidden onChange={(e) => (void add([...(e.target.files ?? [])]), (e.target.value = ''))} />
         {children}
-        {busy ? <button type="button" className="send" aria-label="Stop" title="Stop" onClick={onStop}><Square size={15} fill="currentColor" /></button> : <button className="send" aria-label="Send" title="Send" disabled={!text.trim() && !files.length && !raws.length}><ArrowUp size={20} /></button>}
+        {busy ? <button type="button" className="send" aria-label="Stop" title="Stop" onClick={onStop}><Square size={15} fill="currentColor" /></button> : <button className="send" aria-label="Send" title="Send" disabled={!can && !files.length}><ArrowUp size={20} /></button>}
       </div>
     </form>
   )
+}
+
+function Thumb({ file }: { file: File }) {
+  const [src, setSrc] = useState<string>()
+  useEffect(() => {
+    const url = URL.createObjectURL(file)
+    setSrc(url)
+    return () => URL.revokeObjectURL(url)
+  }, [file])
+  return <img src={src} alt="" />
 }
 
 const Chip = ({ a, onRemove }: { a: Attachment; onRemove?(): void }) => (
@@ -269,6 +289,7 @@ export function Message({ m, live, children }: { m: ChatMessage; live?: boolean;
 export function useStickToEnd(dep: unknown, reset: unknown) {
   const ref = useRef<HTMLDivElement>(null)
   const stuck = useRef(true)
+  const last = useRef(0)
   useEffect(() => {
     stuck.current = true
   }, [reset])
@@ -276,9 +297,21 @@ export function useStickToEnd(dep: unknown, reset: unknown) {
     const el = ref.current
     if (el && stuck.current) el.scrollTop = el.scrollHeight
   }, [dep, reset])
+  // Pictures and videos take up room only once they have loaded.
+  useEffect(() => {
+    const el = ref.current
+    if (!el?.firstElementChild) return
+    const grown = new ResizeObserver(() => stuck.current && (el.scrollTop = el.scrollHeight))
+    grown.observe(el.firstElementChild)
+    return () => grown.disconnect()
+  }, [reset])
   const onScroll = () => {
     const el = ref.current!
-    stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+    const atEnd = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+    // Only moving up lets go. Being short of the end can also mean that something just loaded below.
+    if (atEnd) stuck.current = true
+    else if (el.scrollTop < last.current) stuck.current = false
+    last.current = el.scrollTop
   }
   return { ref, onScroll }
 }
