@@ -28,7 +28,7 @@ export function ChatView() {
           <div className="scroller" {...stick}>
             <div className="thread">
               {!convo && <div className="hello"><h2>What would you like to know?</h2><p>Ask a question, or attach pictures, PDFs and text files.</p></div>}
-              {convo?.messages.map((m) => (
+              {convo?.messages.filter((m) => m.role !== 'tool' && !m.auto && (m === last || m.role === 'user' || m.text || m.error)).map((m) => (
                 <Message key={m.id} m={m} live={busy && m === last}>
                   {!(busy && m === last) && m.role === 'assistant' && (
                     <footer>

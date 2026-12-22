@@ -27,7 +27,8 @@ export default function Editor({ path, value, readOnly, onChange }: { path: stri
       parent: host.current!,
       state: EditorState.create({
         doc: value,
-        extensions: [basicSetup, langFor(path), EditorView.lineWrapping, dark ? oneDark : [], lock.current.of(EditorState.readOnly.of(readOnly)), EditorView.updateListener.of((u) => u.docChanged && u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete') || t.isUserEvent('undo') || t.isUserEvent('redo') || t.isUserEvent('move')) && change.current(u.state.doc.toString()))],
+        // Keep the file's own line endings.
+        extensions: [EditorState.lineSeparator.of(value.includes('\r\n') ? '\r\n' : '\n'), basicSetup, langFor(path), EditorView.lineWrapping, dark ? oneDark : [], lock.current.of(EditorState.readOnly.of(readOnly)), EditorView.updateListener.of((u) => u.docChanged && u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete') || t.isUserEvent('undo') || t.isUserEvent('redo') || t.isUserEvent('move')) && change.current(u.state.sliceDoc()))],
       }),
     })
     view.current = v
@@ -38,7 +39,7 @@ export default function Editor({ path, value, readOnly, onChange }: { path: stri
   }, [readOnly])
   useEffect(() => {
     const v = view.current
-    if (v && v.state.doc.toString() !== value) v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: value } })
+    if (v && v.state.sliceDoc() !== value) v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: value } })
   }, [value])
   return <div className="editor" ref={host} />
 }

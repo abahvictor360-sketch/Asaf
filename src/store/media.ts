@@ -44,6 +44,8 @@ interface MediaState {
   cancel(id: string): void
   dismiss(id: string): void
   retryCheck(id: string): void
+  /** Put something made on this device in the library. */
+  add(asset: Asset, blob: Blob): Promise<void>
   remove(id: string): Promise<void>
 }
 
@@ -138,6 +140,12 @@ export const useMedia = create<MediaState>((set, get) => {
       const job = get().jobs.find((j) => j.id === id)
       if (!job?.ref) return
       void patchJob(id, { status: 'running', error: undefined }).then(() => guard(id, (signal) => poll(job, signal)))
+    },
+    async add(asset, blob) {
+      const store = await db
+      await store.put('blobs', blob, asset.id)
+      await store.put('assets', asset)
+      set((s) => ({ assets: [asset, ...s.assets] }))
     },
     async remove(id) {
       set((s) => ({ assets: s.assets.filter((a) => a.id !== id) }))

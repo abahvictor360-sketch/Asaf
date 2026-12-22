@@ -9,7 +9,7 @@ import type { Files } from '../store/projects'
 export async function bundle(files: Files, page?: string): Promise<{ html: string; errors: string[] }> {
   await init
   const errors: string[] = []
-  const entry = page && page in files ? page : ['index.html', 'public/index.html', 'src/index.html'].find((p) => p in files)
+  const entry = page && page in files ? page : PAGES.find((p) => p in files)
   const doc = new DOMParser().parseFromString(entry ? files[entry] : fallbackPage(files), 'text/html')
   const from = entry ?? 'index.html'
   const imports: Record<string, string> = {}
@@ -146,7 +146,8 @@ export async function bundle(files: Files, page?: string): Promise<{ html: strin
   own?.remove()
   map.textContent = safeScript(JSON.stringify({ imports }))
   const shim = doc.createElement('script')
-  const data = Object.fromEntries(Object.entries(files).filter(([p]) => /\.(json|csv|txt|md|svg|xml|geojson)$/.test(p)))
+  let room = 5_000_000
+  const data = Object.fromEntries(Object.entries(files).filter(([p, c]) => /\.(json|csv|txt|md|svg|xml|geojson)$/.test(p) && !/(^|\/)(package-lock\.json|composer\.lock)$/.test(p) && c.length < 500_000 && (room -= c.length) > 0))
   shim.textContent = `(${pageShim})(${safeScript(JSON.stringify({ data, pages: Object.keys(files).filter((p) => p.endsWith('.html')), from }))})`
   doc.head.prepend(shim, map)
   return { html: '<!doctype html>\n' + doc.documentElement.outerHTML, errors }
@@ -155,8 +156,13 @@ export async function bundle(files: Files, page?: string): Promise<{ html: strin
 const safeScript = (s: string) => s.replace(/<\/(script)/gi, '<\\/$1').replace(/<!--/g, '<\\!--')
 const jsUrl = (js: string) => `data:text/javascript;charset=utf-8,${encodeURIComponent(js)}`
 
+const PAGES = ['index.html', 'public/index.html', 'src/index.html']
+const mainOf = (files: Files) => ['src/main.tsx', 'src/main.jsx', 'src/index.tsx', 'src/index.jsx', 'main.jsx'].find((p) => p in files)
+/** The file the preview starts from, if the project is a web page at all. */
+export const hasPage = (files: Files) => PAGES.find((p) => p in files) ?? mainOf(files)
+
 function fallbackPage(files: Files): string {
-  const main = ['src/main.tsx', 'src/main.jsx', 'src/index.tsx', 'src/index.jsx', 'main.jsx', 'main.js', 'app.js', 'index.js'].find((p) => p in files)
+  const main = mainOf(files)
   return main ? `<body><div id="root"></div><script type="module" src="/${main}"></script></body>` : '<body style="font:16px system-ui;padding:2rem;color:#777">This project has no index.html yet.</body>'
 }
 

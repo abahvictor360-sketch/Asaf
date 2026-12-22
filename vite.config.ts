@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
@@ -7,14 +8,14 @@ import { isRelayTarget, relay } from './shared/relay-hosts.js'
 // AI-generated code runs in preview.html, a separate sandboxed page.
 const CSP = [
   "default-src 'self'",
-  "script-src 'self'",
+  "script-src 'self' 'wasm-unsafe-eval'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "media-src 'self' data: blob: https:",
   "font-src 'self' data:",
   "connect-src 'self' data: blob: https: http://localhost:* http://127.0.0.1:*",
-  "frame-src 'self'",
-  "worker-src 'self'",
+  "frame-src 'self' http://localhost:*",
+  "worker-src 'self' blob:",
   "object-src 'none'",
   "base-uri 'none'",
   "form-action 'none'",
@@ -81,10 +82,13 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        // The AAC encoder is only for the few browsers without one.
+        globIgnores: ['aac-worker.js'],
         maximumFileSizeToCacheInBytes: 4_000_000,
         navigateFallbackDenylist: [/^\/preview\.html/, /^\/api\//],
       },
     }),
   ],
+  resolve: { alias: { 'node:zlib': fileURLToPath(new URL('src/lib/zlib.ts', import.meta.url)) } },
   build: { target: 'es2022', chunkSizeWarningLimit: 1200 },
 })

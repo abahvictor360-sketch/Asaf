@@ -2,8 +2,9 @@
 // Playwright is not a dependency of the app: `npm i -D playwright` if you do not have it.
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { preview } from 'vite'
+import { gitHost } from './githost.mjs'
 
 const { chromium } = createRequire(import.meta.url)('playwright')
 const SHOTS = process.env.SHOTS
@@ -11,6 +12,7 @@ if (SHOTS) mkdirSync(SHOTS, { recursive: true })
 
 const server = await preview({ preview: { port: 0, strictPort: false } })
 const url = server.resolvedUrls.local[0]
+const host = await gitHost({ 'me/site': { 'index.html': '<h1>Cloned page</h1>', 'src/util.py': 'print(1)\n' }, 'me/fresh': {} })
 const browser = await chromium.launch()
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' }
 const json = (route, body, status = 200) => route.fulfill({ status, headers: { ...cors, 'content-type': 'application/json' }, body: JSON.stringify(body) })
@@ -23,6 +25,17 @@ async function mock(page, state) {
     const req = route.request()
     const u = new URL(req.url())
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors })
+    if (u.host === 'api.github.com') {
+      const linked = req.headers().authorization === 'Bearer ghp_good'
+      if (u.pathname.endsWith('/git/trees/main')) return json(route, { tree: Object.keys(SKILLS).map((path) => ({ path, type: 'blob', size: 100 })) })
+      if (u.pathname === '/repos/me/skills') return json(route, { default_branch: 'main' })
+      if (!linked) return json(route, { message: 'Bad credentials' }, 401)
+      if (u.pathname === '/user') return json(route, { login: 'me', id: 7, name: 'Me' })
+      if (u.pathname === '/user/repos' && req.method() === 'POST') return json(route, { clone_url: 'https://github.com/me/fresh.git', asked: state.created.push(req.postDataJSON()) }, 201)
+      if (u.pathname === '/user/repos') return json(route, [{ full_name: 'me/site', private: true, description: 'My site' }])
+      return json(route, { message: 'Not Found' }, 404)
+    }
+    if (u.host === 'raw.githubusercontent.com') return route.fulfill({ headers: cors, body: SKILLS[decodeURIComponent(u.pathname.split('/').slice(4).join('/'))] })
     if (u.host === 'esm.sh') {
       const js = u.pathname.includes('jsx-runtime') ? 'export const jsx=(t,p)=>({t,p}),jsxs=jsx,Fragment=0' : u.pathname.includes('react-dom') ? `const mk=(v)=>v==null||v===false?document.createTextNode(''):typeof v!=='object'?document.createTextNode(v):Array.isArray(v)?(()=>{const f=document.createDocumentFragment();v.forEach(x=>f.append(mk(x)));return f})():typeof v.t==='function'?mk(v.t(v.p)):(()=>{const e=document.createElement(v.t);for(const[k,x]of Object.entries(v.p))if(k==='onClick')e.onclick=x;else if(k==='className')e.className=x;else if(k!=='children')e.setAttribute(k,x);e.append(mk(v.p.children));return e})();export const createRoot=(r)=>({render:(v)=>r.replaceChildren(mk(v))})` : 'export const useState=(x)=>[x,()=>{}];export default {}'
       return route.fulfill({ headers: { ...cors, 'content-type': 'text/javascript' }, body: js })
@@ -57,17 +70,24 @@ async function mock(page, state) {
     }
     return route.abort()
   })
-  await page.route('**/api/proxy?*', (route) => {
+  await page.route('**/api/proxy?*', async (route) => {
     const target = new URL(new URL(route.request().url()).searchParams.get('url'))
     assert.equal(route.request().headers()['x-asaf-relay'], '1')
     state.relayed.push(target.href)
     const h = { 'x-asaf-relay': '1' }
+    if (target.host === 'github.com') {
+      const req = route.request()
+      const { authorization, 'content-type': type, 'git-protocol': proto } = req.headers()
+      const res = await fetch(host.url + target.pathname + target.search, { method: req.method(), body: req.postDataBuffer() ?? undefined, headers: { ...(authorization && { authorization }), ...(type && { 'content-type': type }), ...(proto && { 'git-protocol': proto }) } })
+      return route.fulfill({ status: res.status, headers: { ...h, 'content-type': res.headers.get('content-type') ?? '' }, body: Buffer.from(await res.arrayBuffer()) })
+    }
     if (target.pathname === '/models') return route.fulfill({ headers: { ...h, 'content-type': 'application/json' }, body: JSON.stringify({ data: [{ id: 'deepseek-v4-pro' }] }) })
     return route.fulfill({ headers: { ...h, 'content-type': 'text/event-stream' }, body: 'data: {"choices":[{"delta":{"content":"From DeepSeek"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n' })
   })
 }
 
 async function session(name, options, run) {
+  if (process.env.ONLY && !process.env.ONLY.split(',').includes(name)) return
   const context = await browser.newContext({ serviceWorkers: 'block', ...options })
   const page = await context.newPage()
   page.setDefaultTimeout(8000)
@@ -76,7 +96,7 @@ async function session(name, options, run) {
   page.on('pageerror', (e) => !/'serviceWorker' property.*sandboxed/.test(e.message) && problems.push(e.message))
   page.on('console', (m) => m.type() === 'error' && !/Failed to load resource|boom/.test(m.text()) && problems.push(m.text()))
   page.on('dialog', (d) => d.accept())
-  const state = { anthropic: [], google: [], relayed: [], script: [], polls: 0 }
+  const state = { anthropic: [], google: [], relayed: [], created: [], script: [], polls: 0 }
   await mock(page, state)
   await page.goto(url)
   const shot = async (n) => SHOTS && page.screenshot({ path: `${SHOTS}/${name}-${n}.png` })
@@ -101,6 +121,11 @@ async function session(name, options, run) {
     await context.close()
   }
 }
+
+const SKILLS = { 'README.md': '# Skills', 'skills/haiku/SKILL.md': '---\nname: haiku\ndescription: Write a haiku when asked for a poem.\n---\nUse 5-7-5. See rules.md.', 'skills/haiku/rules.md': 'No rhymes.', 'skills/other/SKILL.md': '---\nname: other\ndescription: Another.\n---\nx' }
+const use = (id, name, input) => ({ type: 'tool_use', id, name, input })
+const said = (text) => [{ type: 'text', text }]
+const results = (body) => body.messages.findLast((m) => Array.isArray(m.content) && m.content.some((c) => c.type === 'tool_result')).content.filter((c) => c.type === 'tool_result').map((c) => (typeof c.content === 'string' ? c.content : c.content.map((x) => x.text ?? '').join('')))
 
 const APP = [
   [{ type: 'thinking', thinking: 'Plan it.' }, { type: 'text', text: 'Writing the counter.' }, { type: 'tool_use', id: 't1', name: 'write_file', input: { path: 'index.html', content: '<!doctype html><html><head><link rel="stylesheet" href="style.css"></head><body><div id="root"></div><script type="module" src="./src/main.jsx"></script></body></html>' } }, { type: 'tool_use', id: 't2', name: 'write_file', input: { path: 'src/main.jsx', content: "import { createRoot } from 'react-dom/client'\nimport App from './App'\nlocalStorage.setItem('a','1')\ncreateRoot(document.getElementById('root')).render(<App start={3} />)" } }, { type: 'tool_use', id: 't3', name: 'write_file', input: { path: 'src/App.tsx', content: 'export default function App({ start }: { start: number }) { let leak = "none"; try { leak = String(parent.document.title) } catch { leak = "blocked" } return <main><h1>Count {start}</h1><p id="leak">{leak}</p></main> }' } }, { type: 'tool_use', id: 't4', name: 'write_file', input: { path: 'style.css', content: 'body{font:20px system-ui;background:#fde8e2;padding:2rem}' } }],
@@ -172,16 +197,18 @@ const flows = [
     await shot('done')
     // Editing by hand re-runs the app, and a mistake offers a fix.
     await page.getByRole('button', { name: 'Code', exact: true }).click()
-    await page.getByLabel('File', { exact: true }).selectOption('src/App.tsx')
+    await page.locator('.tree').getByRole('button', { name: 'App.tsx' }).click()
     await page.locator('.cm-content').click()
     await page.keyboard.press('Control+Home')
     await page.keyboard.type('console.error("boom");')
     await shot('code')
     await page.getByRole('button', { name: 'Fix it' }).waitFor()
-    const [zip] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Export as zip' }).click()])
+    await page.getByRole('button', { name: 'Export' }).click()
+    const [zip] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: /Save as a zip/ }).click()])
     assert.equal(zip.suggestedFilename(), 'a-counter.zip')
     await page.getByRole('button', { name: /Undo the last/ }).click()
     await page.getByText(/I undid your last set/).waitFor()
+    await page.getByText('No files yet.').waitFor()
     assert.equal(await page.locator('.cm-editor').count(), 0)
   }),
   session('phone', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }, async ({ page, state, shot, go, connect, close }) => {
@@ -242,6 +269,192 @@ const flows = [
     await page.getByLabel('Describe the picture').waitFor()
     await shot('create')
   }),
+  session('folder', { viewport: { width: 1280, height: 800 } }, async ({ page, state, shot, go, connect, close }) => {
+    // A browser-private folder has the same interface as one picked from the disk.
+    await page.evaluate(async () => {
+      const root = await navigator.storage.getDirectory()
+      const put = async (dir, name, text) => { const w = await (await dir.getFileHandle(name, { create: true })).createWritable(); await w.write(text); await w.close() }
+      const proj = await root.getDirectoryHandle('shop', { create: true })
+      await put(proj, 'index.html', '<h1>Old shop</h1>')
+      await put(proj, '.env', 'TOKEN=hush')
+      const lib = await proj.getDirectoryHandle('node_modules', { create: true })
+      await put(lib, 'junk.js', 'junk')
+      window.showDirectoryPicker = async () => proj
+    })
+    const disk = (path) => page.evaluate(async (path) => {
+      let d = await (await navigator.storage.getDirectory()).getDirectoryHandle('shop')
+      const parts = path.split('/')
+      for (const p of parts.slice(0, -1)) d = await d.getDirectoryHandle(p)
+      return (await (await d.getFileHandle(parts.at(-1))).getFile()).text()
+    }, path)
+    await connect('Anthropic', 'good')
+    await page.getByText('Connected with the key').waitFor()
+    await close()
+    await go('Build')
+    await page.getByRole('button', { name: /Open a folder/ }).click()
+    await page.getByText('Ready to work on this project').waitFor()
+    await page.frameLocator('iframe[title="App preview"]').getByText('Old shop').waitFor()
+    await shot('open')
+    state.script.push(
+      [use('a', 'list_files', {}), use('b', 'read_file', { path: '.env' }), use('c', 'edit_file', { path: 'index.html', old_text: 'Old', new_text: 'New' }), use('d', 'write_file', { path: 'pages/about/index.html', content: '<p>About</p>' })],
+      [use('e', 'run_command', { command: 'grep -c New index.html && mkdir -p data && echo hi > data/x.txt' })],
+      said('Renamed the shop and added an About page.'),
+    )
+    await page.getByLabel('Ask for a change').fill('Rename it')
+    await page.keyboard.press('Enter')
+    await page.getByText('Renamed the shop').waitFor()
+    const [list, env] = results(state.anthropic[1])
+    assert.match(list, /index\.html/)
+    assert.doesNotMatch(list, /junk/)
+    assert.doesNotMatch(env, /hush/)
+    assert.match(results(state.anthropic[2])[0], /^1\n/)
+    assert.equal(await disk('index.html'), '<h1>New shop</h1>')
+    assert.equal(await disk('pages/about/index.html'), '<p>About</p>')
+    assert.equal(await disk('data/x.txt'), 'hi\n')
+    // Changes made outside Asaf show up when the person comes back to it.
+    await page.evaluate(async () => { const w = await (await (await (await navigator.storage.getDirectory()).getDirectoryHandle('shop')).getFileHandle('notes.md', { create: true })).createWritable(); await w.write('# From elsewhere'); await w.close(); dispatchEvent(new Event('focus')) })
+    await page.getByRole('button', { name: 'Code', exact: true }).click()
+    await page.locator('.tree').getByText('notes.md').click()
+    await page.getByText('From elsewhere').waitFor()
+    await shot('code')
+    await page.getByRole('button', { name: /Undo the last/ }).click()
+    await page.getByText(/I undid your last set/).waitFor()
+    await page.waitForFunction(async () => { const d = await (await navigator.storage.getDirectory()).getDirectoryHandle('shop'); return (await (await (await d.getFileHandle('index.html')).getFile()).text()) === '<h1>Old shop</h1>' })
+    assert.equal(await disk('.env'), 'TOKEN=hush')
+    // Removing it from Asaf leaves the folder alone.
+    await page.locator('.history').getByRole('button', { name: 'Delete shop' }).click()
+    await page.getByText('What should we build?').waitFor()
+    assert.equal(await disk('notes.md'), '# From elsewhere')
+  }),
+  session('github-tablet', { viewport: { width: 1180, height: 820 }, hasTouch: true }, async ({ page, state, shot, go, close }) => {
+    await go('Settings')
+    await page.getByRole('button', { name: /GitHub account/ }).click()
+    await page.getByLabel('Token').fill('nope')
+    await page.getByRole('button', { name: 'Link GitHub' }).click()
+    await page.getByText(/did not accept the token/).waitFor()
+    await page.getByLabel('Token').fill('ghp_good')
+    await page.getByRole('button', { name: 'Link GitHub' }).click()
+    await page.getByText('Linked as me').waitFor()
+    await shot('linked')
+    await close()
+    await go('Build')
+    await page.getByRole('button', { name: /Clone from GitHub/ }).click()
+    await page.getByRole('button', { name: /me\/site/ }).click()
+    await shot('clone')
+    await page.getByRole('button', { name: 'Clone', exact: true }).click()
+    await page.frameLocator('iframe[title="App preview"]').getByText('Cloned page').waitFor()
+    // The terminal works by touch, with no real programs behind it.
+    await page.getByRole('button', { name: 'Terminal', exact: true }).tap()
+    const run = async (c, expected) => { await page.getByLabel('Command', { exact: true }).fill(c); await page.getByRole('button', { name: 'Run', exact: true }).tap(); await page.locator('.term-out').getByText(expected).last().waitFor() }
+    await run('ls', /index\.html/)
+    await run("echo 'console.log(6 * 7)' > calc.js && node calc.js", '42')
+    await run('git status', /new: calc\.js/)
+    await page.getByLabel('Command', { exact: true }).fill('cat ind')
+    await page.getByRole('button', { name: 'Tab', exact: true }).tap()
+    assert.equal(await page.getByLabel('Command', { exact: true }).inputValue(), 'cat index.html')
+    await page.getByLabel('Command', { exact: true }).fill('')
+    await page.getByRole('button', { name: 'Previous command' }).tap()
+    assert.equal(await page.getByLabel('Command', { exact: true }).inputValue(), 'git status')
+    await shot('terminal')
+    await page.getByRole('button', { name: 'GitHub', exact: true }).tap()
+    await page.getByRole('button', { name: /calc\.js/ }).tap()
+    await page.locator('.diff').getByText('+console.log(6 * 7)').waitFor()
+    await page.getByLabel('What changed').fill('Add a calculator')
+    await shot('changes')
+    await page.getByRole('button', { name: 'Commit and push' }).tap()
+    await page.getByText('Committed and pushed to GitHub.').waitFor()
+    assert.equal(host.log('me/site').split('\n')[0], 'Add a calculator|7+me@users.noreply.github.com')
+    assert.equal(host.auth.filter(Boolean).at(-1), 'Basic ' + Buffer.from('x-access-token:ghp_good').toString('base64'))
+    // It is all still there after a restart, and a new project can be published.
+    await page.reload()
+    await go('Build')
+    await page.locator('.history').getByRole('button', { name: 'site', exact: true }).click()
+    await page.getByRole('button', { name: 'GitHub', exact: true }).click()
+    await page.getByText('No changes since the last commit').waitFor()
+    await page.getByRole('button', { name: 'All apps' }).click()
+  }),
+  session('skills', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }, async ({ page, state, shot, go, connect, close }) => {
+    await connect('Anthropic', 'good')
+    await page.getByText('Connected with the key').waitFor()
+    await close()
+    await page.getByRole('button', { name: 'Add skills' }).click()
+    await page.getByLabel('From a GitHub repository').fill('https://github.com/me/skills')
+    await page.getByRole('button', { name: 'Find skills' }).click()
+    await page.locator('.sheet').getByText('haiku', { exact: true }).click()
+    await shot('found')
+    await page.getByRole('button', { name: 'Install 1' }).click()
+    await page.locator('.settings > section > .skills').getByText('haiku', { exact: true }).waitFor()
+    await shot('installed')
+    await go('Chat')
+    state.script.push([use('s1', 'use_skill', { name: 'haiku' })], [use('s2', 'read_skill_file', { name: 'haiku', path: 'rules.md' })], said('Waves fold into foam'))
+    await page.getByLabel('Ask anything').fill('A poem please')
+    await page.getByRole('button', { name: 'Send' }).click()
+    await page.getByText('Waves fold').waitFor()
+    assert.match(state.anthropic[0].system.map?.((b) => b.text).join('') ?? state.anthropic[0].system, /- haiku: Write a haiku/)
+    assert.match(results(state.anthropic[1])[0], /Use 5-7-5[\s\S]*rules\.md/)
+    assert.equal(results(state.anthropic[2])[0], 'No rhymes.')
+  }),
+  session('video', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }, async ({ page, state, shot, go, connect, close }) => {
+    await connect('Anthropic', 'good')
+    await page.getByText('Connected with the key').waitFor()
+    await close()
+    // Film a clip: red, then blue, with a tone that stops half way.
+    const clip = await page.evaluate(async () => {
+      const c = Object.assign(document.createElement('canvas'), { width: 640, height: 360 })
+      const g = c.getContext('2d')
+      const t0 = performance.now()
+      const timer = setInterval(() => { const t = (performance.now() - t0) / 1000; g.fillStyle = t < 2 ? '#e00000' : '#0000e0'; g.fillRect(0, 0, 640, 360); g.fillStyle = '#fff'; g.fillRect(t * 100, 100, 40, 40) }, 30)
+      const ac = new AudioContext()
+      const osc = ac.createOscillator()
+      const vol = ac.createGain()
+      const out = ac.createMediaStreamDestination()
+      osc.connect(vol).connect(out)
+      osc.start()
+      vol.gain.setValueAtTime(0.4, 0)
+      vol.gain.setValueAtTime(0, ac.currentTime + 2)
+      const rec = new MediaRecorder(new MediaStream([...c.captureStream(30).getTracks(), ...out.stream.getTracks()]), { mimeType: 'video/webm;codecs=vp8,opus' })
+      const parts = []
+      rec.ondataavailable = (e) => parts.push(e.data)
+      rec.start()
+      await new Promise((r) => setTimeout(r, 4200))
+      await new Promise((r) => ((rec.onstop = r), rec.stop()))
+      clearInterval(timer)
+      await ac.close()
+      return [...new Uint8Array(await new Blob(parts).arrayBuffer())]
+    })
+    await go('Create')
+    await page.getByRole('button', { name: 'Edit video', exact: true }).click()
+    await shot('start')
+    await page.locator('.studio input[type=file]').setInputFiles({ name: 'beach.webm', mimeType: 'video/webm', buffer: Buffer.from(clip) })
+    await page.locator('.studio .chip').getByText('beach.webm').waitFor()
+    state.script.push(
+      [use('v1', 'look_at_video', { source: 1, count: 4 }), use('v2', 'find_quiet_parts', { source: 1 })],
+      [use('v3', 'make_video', { clips: [{ source: 1, start: 2.4, end: 3.4, speed: 2, volume: 0 }, { source: 1, start: 0.3, end: 1.3, look: { brightness: 1.1 }, fade_out: 0.2 }], shape: '9:16', captions: [{ text: 'Hello from the beach', start: 0.5, end: 1.4 }] })],
+      said('I made a short vertical video.'),
+    )
+    await page.locator('.studio textarea').fill('Make it vertical')
+    await page.getByRole('button', { name: 'Send' }).click()
+    await page.getByText('I made a short vertical video.').waitFor({ timeout: 40000 })
+    const [, quiet] = results(state.anthropic[1])
+    assert.match(quiet, /Quiet parts[\s\S]*(1\.9|2\.\d) to/, quiet)
+    const pictures = state.anthropic[1].messages.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((c) => c.type === 'image')
+    assert.equal(pictures.length, 1, `the model gets the frames: ${results(state.anthropic[1])}`)
+    assert.match(results(state.anthropic[2])[0], /It is 1\.[45]\d* seconds, 360x640/)
+    const made = page.locator('.made video')
+    await made.waitFor()
+    const seen = await made.evaluate(async (v) => {
+      const at = async (t) => { v.currentTime = t; await new Promise((r) => (v.onseeked = r)); const c = new OffscreenCanvas(v.videoWidth, v.videoHeight).getContext('2d'); c.drawImage(v, 0, 0); return [...c.getImageData(20, 60, 1, 1).data.slice(0, 3)] }
+      if (v.readyState < 2) await new Promise((r) => (v.onloadeddata = r))
+      return { size: [v.videoWidth, v.videoHeight], a: await at(0.25), b: await at(0.9) }
+    })
+    assert.deepEqual(seen.size, [360, 640])
+    assert.ok(seen.a[2] > 150 && seen.a[0] < 80, `starts blue: ${seen.a}`)
+    assert.ok(seen.b[0] > 150 && seen.b[2] < 80, `then red: ${seen.b}`)
+    await shot('done')
+    if (SHOTS) for (const [i, p] of [pictures[0], state.anthropic[2].messages.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((c) => c.type === 'image').at(-1)].entries()) writeFileSync(`${SHOTS}/video-sheet${i}.jpg`, Buffer.from(p.source.data, 'base64'))
+    await go('Library')
+    await page.locator('.asset video').waitFor()
+  }),
 ]
 flows.push(
   session('offline', { serviceWorkers: 'allow', viewport: { width: 1024, height: 768 } }, async ({ page, go }) => {
@@ -254,9 +467,10 @@ flows.push(
     await page.getByRole('heading', { name: 'API keys' }).waitFor()
   }),
 )
-const results = await Promise.allSettled(flows)
+const done = await Promise.allSettled(flows)
 await browser.close()
 await server.close()
-const failed = results.filter((r) => r.status === 'rejected')
+host.close()
+const failed = done.filter((r) => r.status === 'rejected')
 failed.forEach((f) => console.error(`\nFAILED ${f.reason.message}`))
 process.exit(failed.length ? 1 : 0)

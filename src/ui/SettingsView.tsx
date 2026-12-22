@@ -5,6 +5,8 @@ import { PROVIDERS, customDef, type ProviderDef } from '../providers/registry'
 import { keysEncrypted } from '../store/secrets'
 import { isConnected, useSettings } from '../store/settings'
 import { Sheet, Spinner } from './bits'
+import { GithubSheet, useLinked } from './github'
+import { SkillsSection } from './Skills'
 
 const WHERE = {
   ios: 'Keys are kept in the Keychain on this device.',
@@ -17,6 +19,8 @@ export function SettingsView() {
   const s = useSettings()
   const [open, setOpen] = useState<ProviderDef>()
   const [adding, setAdding] = useState(false)
+  const [github, setGithub] = useState(false)
+  const linked = useLinked()
   const all = [...s.custom.map(customDef), ...PROVIDERS]
   const on = all.filter((p) => isConnected(s.keys, p.id))
   const off = all.filter((p) => !isConnected(s.keys, p.id))
@@ -41,6 +45,12 @@ export function SettingsView() {
           <ul className="providers">{off.map(row)}<li><button onClick={() => setAdding(true)}><span><strong>Another service</strong><small>Anything that speaks the OpenAI format, including Ollama and LM Studio</small></span><em className="add"><Plus size={16} /></em></button></li></ul>
         </section>
         <section>
+          <h2>GitHub</h2>
+          <p>Clone your repositories into Build, and push your work back.</p>
+          <ul className="providers"><li><button onClick={() => setGithub(true)}><span><strong>GitHub account</strong><small>For private repositories and pushing changes</small></span>{linked ? <em><Check size={16} /> Linked</em> : <em className="add">Link</em>}</button></li></ul>
+        </section>
+        <SkillsSection />
+        <section>
           <h2>Your instructions</h2>
           <p>Included at the start of every new chat and app.</p>
           <textarea id="instructions" aria-label="Your instructions" rows={4} placeholder="For example: keep answers short, and explain technical words." value={s.instructions} onChange={(e) => s.update({ instructions: e.target.value })} />
@@ -51,6 +61,7 @@ export function SettingsView() {
         </section>
       </div></div>
       {open && <KeySheet p={open} onClose={() => setOpen(undefined)} />}
+      {github && <GithubSheet onClose={() => setGithub(false)} />}
       {adding && <CustomSheet onClose={() => setAdding(false)} />}
     </div>
   )

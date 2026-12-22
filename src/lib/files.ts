@@ -7,7 +7,12 @@ import { base64ToBlob, blobToBase64, uid } from './util'
 /** Save to the device: a download on computers, the share sheet on phones and tablets. */
 export async function saveFile(name: string, blob: Blob): Promise<void> {
   if (isNative) {
-    const { uri } = await Filesystem.writeFile({ path: name, data: await blobToBase64(blob), directory: Directory.Cache })
+    // In pieces, because a long video does not fit through the bridge at once.
+    const STEP = 3_000_000
+    const at = { path: name, directory: Directory.Cache }
+    await Filesystem.writeFile({ ...at, data: await blobToBase64(blob.slice(0, STEP)) })
+    for (let i = STEP; i < blob.size; i += STEP) await Filesystem.appendFile({ ...at, data: await blobToBase64(blob.slice(i, i + STEP)) })
+    const { uri } = await Filesystem.getUri(at)
     await Share.share({ files: [uri] }).catch((e) => {
       if (!/cancel/i.test(String(e?.message))) throw e
     })

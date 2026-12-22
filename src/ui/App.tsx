@@ -5,6 +5,8 @@ import { isNative } from '../lib/platform'
 import { useChats } from '../store/chats'
 import { keepData } from '../store/db'
 import { useMedia } from '../store/media'
+import { useEdits } from '../store/edits'
+import { useSkills } from '../skills/skills'
 import { useProjects } from '../store/projects'
 import { useSettings } from '../store/settings'
 import { ChatView } from './ChatView'
@@ -34,7 +36,8 @@ export function App() {
     // Settings first: resuming a render needs the keys.
     void (async () => {
       await useSettings.getState().load()
-      await Promise.all([useChats.getState().load(), useProjects.getState().load(), useMedia.getState().load()])
+      await useSkills.getState().load()
+      await Promise.all([useEdits.getState().load(), useChats.getState().load(), useProjects.getState().load(), useMedia.getState().load()])
       keepData()
     })().catch((e) => setError(`Asaf could not open its storage on this device. ${e?.message ?? e}`))
     if (!isNative) return
@@ -44,6 +47,7 @@ export function App() {
       if (open) open.close()
       else if (nav.drawer) nav.setDrawer(false)
       else if (nav.tab === 'build' && useProjects.getState().current) useProjects.getState().open(null)
+      else if (nav.tab === 'create' && useEdits.getState().current) useEdits.getState().open(null)
       else if (nav.tab !== 'chat') nav.go('chat')
       else void Native.minimizeApp()
     })
@@ -105,7 +109,7 @@ function History({ tab }: { tab: Tab }) {
         {list.map((x) => (
           <li key={x.id} data-on={(tab === 'build' || tab === 'chat') && store.current === x.id || undefined}>
             <button onClick={() => pick(x.id)}>{store.running[x.id] && <Spinner />}<span>{x.title}</span></button>
-            <button className="icon" aria-label={`Delete ${x.title}`} onClick={() => confirm(`Delete “${x.title}”? This cannot be undone.`) && void store.remove(x.id)}><Trash2 size={15} /></button>
+            <button className="icon" aria-label={`Delete ${x.title}`} onClick={() => confirm(build && projects.list.find((p) => p.id === x.id)?.folder ? `Remove “${x.title}” from Asaf? The folder and its files stay on your device.` : `Delete “${x.title}”? This cannot be undone.`) && void store.remove(x.id)}><Trash2 size={15} /></button>
           </li>
         ))}
       </ul>

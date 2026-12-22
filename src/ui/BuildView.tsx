@@ -1,176 +1,279 @@
-import { ArrowLeft, Download, ExternalLink, FilePlus2, Play, RefreshCw, Trash2, Undo2 } from 'lucide-react'
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
-import { bundle } from '../builder/bundle'
-import { connectPreview, PREVIEW_ALLOW, SANDBOX, type LogLine } from '../builder/runner'
-import { cleanPath } from '../builder/tools'
+import { ArrowLeft, Download, Folder, FolderOpen, GitBranch, Lock, Play, Undo2, Zap } from 'lucide-react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import type { LogLine } from '../builder/runner'
+import { canPickFolder, childFolder, openRef, pickFolder, type FolderRef } from '../workspace/folder'
+import { decode, pool } from '../workspace/files'
 import { safeName, saveFile, zipProject } from '../lib/files'
-import { blobToDataUrl, errorText } from '../lib/util'
-import type { Attachment } from '../providers/types'
+import { isNative } from '../lib/platform'
+import { errorText } from '../lib/util'
+import type { Attachment, ChatMessage } from '../providers/types'
 import { useProjects, type Files, type Project } from '../store/projects'
 import { resolveChat, useSettings } from '../store/settings'
 import { MenuButton } from './App'
-import { Composer, ConnectFirst, Message, ModelPicker, Spinner, useStickToEnd } from './bits'
+import { Composer, ConnectFirst, Message, ModelPicker, Sheet, Spinner, useStickToEnd } from './bits'
+import { CloneSheet } from './github'
+import { Preview } from './Preview'
 
-const Editor = lazy(() => import('./Editor'))
+const Code = lazy(() => import('./CodePane'))
+const Terminal = lazy(() => import('./Terminal'))
+const GitPane = lazy(() => import('./GitPane'))
 
 const IDEAS = ['A budget tracker with categories and a monthly chart', 'A landing page for a neighbourhood bakery', 'A flashcard app for learning vocabulary', 'A snake game with touch controls']
+const DEVICE = isNative ? 'device' : 'computer'
 
 export function BuildView() {
   const s = useSettings()
   const { list, current, create, ask } = useProjects()
   const project = list.find((p) => p.id === current)
   const model = resolveChat(s, s.buildModel ?? s.chatModel)
+  const [place, setPlace] = useState<{ parent: FolderRef; sub?: string }>()
+  const [cloning, setCloning] = useState(false)
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const importer = useRef<HTMLInputElement>(null)
   if (project) return <Workspace key={project.id} p={project} />
-  const start = (text: string, files: Attachment[] = []) => model && void ask(create(text), text, files, model)
+
+  const attempt = async (what: string, fn: () => Promise<unknown>) => {
+    setError('')
+    setBusy(what)
+    try {
+      await fn()
+    } catch (e) {
+      setError(errorText(e))
+    } finally {
+      setBusy('')
+    }
+  }
+  const start = (text: string, files: Attachment[] = []) =>
+    model &&
+    void attempt('Setting up', async () => {
+      const sub = place?.sub?.trim()
+      const folder = place && (sub ? await childFolder(place.parent, safeName(sub)) : place.parent)
+      const id = await create(text, folder)
+      setPlace(undefined)
+      void ask(id, text, files, model)
+    })
+  const choosePlace = () =>
+    attempt('', async () => {
+      const parent = await pickFolder('Choose where to keep the new app')
+      if (!parent) return
+      const filled = (await (await openRef(parent)).list('')).some((e) => !e.name.startsWith('.'))
+      setPlace({ parent, sub: filled ? 'my-app' : undefined })
+    })
+  const openFolder = () =>
+    attempt('Reading the folder', async () => {
+      const folder = await pickFolder('Open a project folder')
+      if (folder) await create(folder.name, folder)
+    })
+  // Firefox and Safari cannot work in a folder directly, so they get a copy.
+  const importCopy = (picked: File[]) =>
+    attempt('Copying the folder', async () => {
+      const files: Files = {}
+      const skip = /(^|\/)(node_modules|\.git|\.venv|__pycache__|\.next|\.DS_Store)(\/|$)/
+      const use = picked.filter((f) => !skip.test(f.webkitRelativePath) && f.size < 3e6).slice(0, 8000)
+      await pool(use, 8, async (f) => {
+        const path = f.webkitRelativePath.split('/').slice(1).join('/')
+        const text = await decode(path, new Uint8Array(await f.arrayBuffer()))
+        if (text !== null) files[path] = text
+      })
+      await create(picked[0].webkitRelativePath.split('/')[0], undefined, (id) => useProjects.getState().apply(id, files))
+    })
+
   return (
     <div className="page">
-      <header className="top"><MenuButton /><h1>Build an app</h1></header>
-      {!model ? (
-        <ConnectFirst what="Describe an app and Asaf writes the code, runs it and fixes its mistakes. It needs a key from a service with a chat model, such as Anthropic, OpenAI, Google, DeepSeek or OpenRouter." />
-      ) : (
+      <header className="top"><MenuButton /><h1>Build</h1></header>
+      <div className="scroller"><div className="thread">
+        <div className="hello"><h2>What should we build?</h2><p>Describe a new app, or open code you already have and ask for changes, fixes or an explanation.</p></div>
+        <div className="starts">
+          <button onClick={() => (canPickFolder ? void openFolder() : importer.current?.click())} disabled={!!busy}><FolderOpen size={22} /><span><strong>Open a folder</strong><small>{canPickFolder ? `Work on a project on this ${DEVICE}` : 'Bring in a copy of a project'}</small></span></button>
+          <button onClick={() => setCloning(true)} disabled={!!busy}><GitBranch size={22} /><span><strong>Clone from GitHub</strong><small>Get a repository and work on it here</small></span></button>
+          <input ref={(el) => { importer.current = el; el?.setAttribute('webkitdirectory', '') }} type="file" hidden onChange={(e) => { const f = [...(e.target.files ?? [])]; e.target.value = ''; if (f.length) void importCopy(f) }} />
+        </div>
+        {busy && <p className="activity"><Spinner /> {busy}</p>}
+        {error && <p className="err" role="alert">{error}</p>}
+        {model ? <div className="ideas">{IDEAS.map((i) => <button key={i} disabled={!!busy} onClick={() => start(i)}>{i}</button>)}</div> : <ConnectFirst what="To have code written for you, add a key from a service with a chat model, such as Anthropic, OpenAI, Google, DeepSeek or OpenRouter. You can already open folders, edit code and use the terminal." />}
+      </div></div>
+      {model && (
         <>
-          <div className="scroller"><div className="thread">
-            <div className="hello"><h2>Describe the app you want</h2><p>You will see it running here as it is written. Then keep asking for changes, edit the code yourself, or export it.</p></div>
-            <div className="ideas">{IDEAS.map((i) => <button key={i} onClick={() => start(i)}>{i}</button>)}</div>
-          </div></div>
-          <Composer placeholder="I want an app that…" busy={false} onStop={() => {}} onSend={start}><ModelPicker value={model} onChange={(buildModel) => s.update({ buildModel })} /></Composer>
+          {canPickFolder && (
+            <div className="place">
+              <Folder size={16} />
+              {place ? (
+                <>
+                  <span>Save in <strong>{place.parent.name}</strong></span>
+                  {place.sub !== undefined && <label>New folder <input value={place.sub} spellCheck={false} autoCapitalize="off" onChange={(e) => setPlace({ ...place, sub: e.target.value })} /></label>}
+                  <button className="text" onClick={() => setPlace(undefined)}>Keep inside Asaf</button>
+                </>
+              ) : (
+                <><span>New apps are kept inside Asaf</span><button className="text" onClick={() => void choosePlace()}>Choose a folder</button></>
+              )}
+            </div>
+          )}
+          <Composer placeholder="I want an app that…" busy={!!busy} onStop={() => {}} onSend={start}><ModelPicker value={model} onChange={(buildModel) => s.update({ buildModel })} /></Composer>
         </>
       )}
+      {cloning && <CloneSheet onClose={() => setCloning(false)} />}
     </div>
   )
 }
 
+const PANES = ['chat', 'preview', 'code', 'terminal', 'git'] as const
+type Pane = (typeof PANES)[number]
+const LABEL: Record<Pane, string> = { chat: 'Chat', preview: 'Preview', code: 'Code', terminal: 'Terminal', git: 'GitHub' }
+
 function Workspace({ p }: { p: Project }) {
   const s = useSettings()
   const store = useProjects()
+  const live = store.live[p.id]
   const model = resolveChat(s, s.buildModel ?? s.chatModel)
   const busy = !!store.running[p.id]
-  const [pane, setPane] = useState<'chat' | 'preview' | 'code'>('chat')
+  const [pane, setPane] = useState<Pane>('chat')
+  // On wide screens chat stays on the left, so remember what the right side shows.
+  const [right, setRight] = useState<Exclude<Pane, 'chat'>>('preview')
   const [logs, setLogs] = useState<LogLine[]>([])
+  const [moving, setMoving] = useState(false)
   const [error, setError] = useState('')
-  const stick = useStickToEnd(p.messages, p.id)
+  const stick = useStickToEnd(live?.asking ?? p.messages, p.id)
   const last = p.messages.at(-1)
   const errors = [...new Set(logs.filter((l) => l.level === 'error').map((l) => l.text))]
-  const right = pane === 'code' ? 'code' : 'preview'
-  const paused = !busy && last && (last.role === 'tool' || !!last.error)
+  const paused = !busy && last && (last.role === 'tool' || last.auto || !!last.error)
+  const { sync } = store
 
-  const exportZip = async () => {
+  useEffect(() => {
+    if (!p.folder) return
+    const again = () => document.visibilityState === 'visible' && !useProjects.getState().running[p.id] && void sync(p.id)
+    window.addEventListener('focus', again)
+    document.addEventListener('visibilitychange', again)
+    return () => {
+      window.removeEventListener('focus', again)
+      document.removeEventListener('visibilitychange', again)
+    }
+  }, [p.id, p.folder, sync])
+  useEffect(() => {
+    // A question must not sit unseen behind another tab.
+    if (live?.asking) setPane('chat')
+  }, [live?.asking])
+
+  const show = useCallback((x: Pane) => {
+    setPane(x)
+    if (x !== 'chat') setRight(x)
+  }, [])
+  const attempt = async (fn: () => Promise<unknown>) => {
+    setError('')
     try {
-      await saveFile(`${safeName(p.name)}.zip`, await zipProject(p.files))
+      await fn()
     } catch (e) {
       setError(errorText(e))
     }
   }
+  const usable = !live || live.state === 'ready'
   return (
     <div className="page work" data-pane={pane}>
       <header className="top">
         <button className="icon" aria-label="All apps" title="All apps" onClick={() => store.open(null)}><ArrowLeft size={20} /></button>
         <h1><input aria-label="App name" value={p.name} onChange={(e) => store.rename(p.id, e.target.value)} /></h1>
-        <button className="icon" aria-label="Undo the last request's changes" title="Undo the last request's changes" disabled={busy || !p.history.length} onClick={() => confirm('Put all files back to how they were before your last request?') && store.undo(p.id)}><Undo2 size={19} /></button>
-        <button className="icon" aria-label="Export as zip" title="Export as zip" disabled={!Object.keys(p.files).length} onClick={() => void exportZip()}><Download size={19} /></button>
+        <button className="icon" aria-label="Undo the last request's changes" title="Undo the last request's changes" disabled={busy || !p.undo.some((u) => Object.keys(u).length)} onClick={() => confirm('Put the files back to how they were before the last request that changed them?') && void attempt(() => store.undo(p.id))}><Undo2 size={19} /></button>
+        <button className="icon" aria-label="Export" title="Export" onClick={() => setMoving(true)}><Download size={19} /></button>
       </header>
       <div className="seg" role="group" aria-label="View">
-        {(['chat', 'preview', 'code'] as const).map((x) => <button key={x} className={`seg-${x}`} aria-pressed={x === 'chat' ? pane === 'chat' : right === x && pane !== 'chat' ? true : undefined} data-wide={right === x || undefined} onClick={() => setPane(x)}>{{ chat: 'Chat', preview: 'Preview', code: 'Code' }[x]}</button>)}
+        {PANES.map((x) => <button key={x} className={`seg-${x}`} aria-pressed={pane === x} data-wide={right === x || undefined} onClick={() => show(x)}>{LABEL[x]}</button>)}
       </div>
       <section className="work-chat">
         <div className="scroller" {...stick}><div className="thread">
-          {p.messages.map((m) =>
-            m.role === 'tool' || (m.role === 'assistant' && m !== last && !m.text && !m.reasoning && !m.changed?.length) ? null : (
-              <Message key={m.id} m={m} live={busy && m === last}>
-                {!!m.changed?.length && <p className="changed">Changed {m.changed.map((f, i) => <span key={f}>{i > 0 && ', '}<code>{f}</code></span>)}</p>}
-              </Message>
-            ),
+          {!p.messages.length && usable && (
+            <div className="hello small"><h2>{Object.keys(p.files).length ? 'Ready to work on this project' : 'This project is empty'}</h2><p>{Object.keys(p.files).length ? 'Ask what the code does, what is wrong with it, or for a change. You can attach pictures too.' : 'Describe what to build here.'}</p>
+              {model && !!Object.keys(p.files).length && <div className="ideas">{['Explain this project to me', 'Find bugs and fix them', 'Review this code and suggest improvements'].map((t) => <button key={t} onClick={() => void store.ask(p.id, t, [], model)}>{t}</button>)}</div>}
+            </div>
           )}
-          {busy && <p className="activity" aria-live="polite"><Spinner /> {store.activity[p.id] || 'Working'}</p>}
+          {p.messages.map((m, i) => {
+            const runs = m.toolCalls?.filter((c) => c.name === 'run_command' && typeof c.args.command === 'string') ?? []
+            if (m.role === 'tool' || m.auto || (m.role === 'assistant' && m !== last && !m.text && !m.reasoning && !m.changed?.length && !runs.length && !m.error)) return null
+            return (
+              <Message key={m.id} m={m} live={busy && m === last}>
+                {runs.map((c) => <Ran key={c.id} command={String(c.args.command)} result={p.messages[i + 1]?.toolResults?.find((r) => r.callId === c.id)} />)}
+                {!!m.changed?.length && <p className="changed">Changed {m.changed.map((f, n) => <span key={f}>{n > 0 && ', '}<code>{f}</code></span>)}</p>}
+              </Message>
+            )
+          })}
+          {live?.asking ? <Asking a={live.asking} /> : busy && <p className="activity" aria-live="polite"><Spinner /> {store.activity[p.id] || 'Working'}</p>}
           {paused && model && <button className="secondary" onClick={() => void store.resume(p.id, model)}><Play size={15} /> Continue</button>}
-          {error && <p className="err">{error}</p>}
+          {error && <p className="err" role="alert">{error}</p>}
         </div></div>
-        {!busy && !!errors.length && model && (
+        {!busy && !!errors.length && model && !live?.server && (
           <div className="fix"><p><strong>{errors.length === 1 ? 'The app has an error' : `The app has ${errors.length} errors`}</strong> {errors[0]}</p><button className="secondary" onClick={() => void store.ask(p.id, `The preview shows these errors. Please fix them:\n\n${errors.slice(0, 10).join('\n')}`, [], model)}>Fix it</button></div>
         )}
-        {model ? <Composer placeholder="Ask for a change" busy={busy} onStop={() => store.stop(p.id)} onSend={(t, f) => void store.ask(p.id, t, f, model)}><ModelPicker value={model} onChange={(buildModel) => s.update({ buildModel })} /></Composer> : <p className="note">Add an API key in Settings to keep building.</p>}
+        {p.autoRun && <p className="auto"><Zap size={15} /> Commands run without asking. <button className="text" onClick={() => store.setAutoRun(p.id, false)}>Ask me again</button></p>}
+        {model ? <Composer placeholder="Ask for a change" busy={busy} onStop={() => store.stop(p.id)} onSend={(t, f) => void store.ask(p.id, t, f, model)}><ModelPicker value={model} onChange={(buildModel) => s.update({ buildModel })} /></Composer> : <p className="note">Add an API key in Settings to have code written for you.</p>}
       </section>
       <section className="work-right">
-        <div hidden={right !== 'preview'} className="fill"><Preview files={p.files} busy={busy} onLogs={setLogs} /></div>
-        {right === 'code' && <Suspense fallback={<div className="boot"><Spinner /></div>}><Code p={p} busy={busy} /></Suspense>}
+        {!usable ? (
+          <div className="empty small">
+            {live.state === 'loading' ? <><Spinner /><p>Reading the folder</p></> : live.state === 'locked' ? <><Lock size={28} /><p>Your browser needs your permission again to use “{p.folder?.name}”.</p><button className="primary" onClick={() => void attempt(() => store.unlock(p.id))}>Reconnect folder</button></> : <><p className="err">{live.error}</p><button className="secondary" onClick={() => void store.sync(p.id)}>Try again</button></>}
+          </div>
+        ) : (
+          <>
+            <div hidden={right !== 'preview'} className="fill"><Preview files={p.files} busy={busy} server={live?.server} onServer={(server) => store.setLive(p.id, { server })} onLogs={setLogs} /></div>
+            <Suspense fallback={<div className="boot"><Spinner /></div>}>
+              {right === 'code' && <Code p={p} busy={busy} />}
+              {right === 'terminal' && <Terminal p={p} />}
+              {right === 'git' && <GitPane p={p} busy={busy} />}
+            </Suspense>
+          </>
+        )}
       </section>
+      {moving && <ExportSheet p={p} busy={busy} onClose={() => setMoving(false)} />}
     </div>
   )
 }
 
-function Preview({ files, busy, onLogs }: { files: Files; busy: boolean; onLogs(fn: (l: LogLine[]) => LogLine[]): void }) {
-  const frame = useRef<HTMLIFrameElement>(null)
-  const [page, setPage] = useState<string>()
-  const [run, setRun] = useState(0)
-  const [full, setFull] = useState(false)
-  const empty = !Object.keys(files).length
-
-  useEffect(() => {
-    if (empty) return
-    let off = () => {}
-    let dead = false
-    // While the builder is writing, wait for a pause so half-finished files do not flash errors.
-    const t = setTimeout(async () => {
-      const { html, errors } = await bundle(files, page)
-      if (dead || !frame.current) return
-      onLogs(() => errors.map((text) => ({ level: 'error', text })))
-      off = connectPreview(frame.current, html, { log: (l) => onLogs((x) => (x.length < 200 ? [...x, l] : x)), navigate: setPage })
-    }, busy ? 1500 : 300)
-    return () => {
-      dead = true
-      clearTimeout(t)
-      off()
-    }
-  }, [files, page, run, busy, empty, onLogs])
-
+function Asking({ a }: { a: NonNullable<ReturnType<typeof useProjects.getState>['live'][string]['asking']> }) {
   return (
-    <div className="preview" data-full={full || undefined}>
-      <div className="bar">
-        <span>{page ?? 'index.html'}</span>
-        <button className="icon" aria-label="Restart the app" title="Restart the app" onClick={() => (setPage(undefined), setRun((x) => x + 1))}><RefreshCw size={17} /></button>
-        <button className="icon" aria-label={full ? 'Leave full screen' : 'Full screen'} title={full ? 'Leave full screen' : 'Full screen'} onClick={() => setFull(!full)}><ExternalLink size={17} /></button>
+    <div className="asking" role="alertdialog" aria-label="Run this command?">
+      <p><strong>Run this command?</strong>{a.why && ` ${a.why}`}</p>
+      <pre>{a.command}</pre>
+      <div className="row">
+        <button className="primary" onClick={() => a.answer('yes')}>Run once</button>
+        {!a.publishes && <button className="secondary" onClick={() => a.answer('always')}>Always run here</button>}
+        <button className="text" onClick={() => a.answer('no')}>Don’t run</button>
       </div>
-      {empty ? <div className="empty small">{busy ? <><Spinner /><p>Your app will appear here once the first files are written.</p></> : <p>Nothing to show yet. Ask for something in the chat.</p>}</div> : <iframe ref={frame} title="App preview" sandbox={SANDBOX} allow={PREVIEW_ALLOW} />}
     </div>
   )
 }
 
-function Code({ p, busy }: { p: Project; busy: boolean }) {
-  const { setFile } = useProjects()
-  const paths = Object.keys(p.files).sort()
-  const [sel, setSel] = useState<string>()
+function Ran({ command, result }: { command: string; result?: NonNullable<ChatMessage['toolResults']>[number] }) {
+  return (
+    <details className="ran" data-bad={result?.isError || undefined}>
+      <summary><code>{command}</code></summary>
+      <pre>{result ? result.output || '(no output)' : 'Running…'}</pre>
+    </details>
+  )
+}
+
+function ExportSheet({ p, busy, onClose }: { p: Project; busy: boolean; onClose(): void }) {
   const [error, setError] = useState('')
-  const path = sel && sel in p.files ? sel : (paths.find((x) => x === 'index.html') ?? paths[0])
-  const upload = useRef<HTMLInputElement>(null)
-  const act = (fn: () => void) => {
+  const [working, setWorking] = useState(false)
+  const go = async (fn: () => Promise<unknown>) => {
+    setError('')
+    setWorking(true)
     try {
-      setError('')
-      fn()
+      if ((await fn()) !== false) onClose()
     } catch (e) {
       setError(errorText(e))
     }
+    setWorking(false)
   }
+  const empty = !Object.keys(p.files).length
   return (
-    <div className="codepane">
-      <div className="files">
-        <div className="bar">
-          <select aria-label="File" value={path ?? ''} onChange={(e) => setSel(e.target.value)}>{paths.map((x) => <option key={x}>{x}</option>)}</select>
-          <button className="icon" aria-label="New file" title="New file" disabled={busy} onClick={() => act(() => { const n = prompt('File name, for example src/helpers.js'); if (!n) return; const c = cleanPath(n); if (c in p.files) throw new Error(`${c} already exists.`); setFile(p.id, c, ''); setSel(c) })}><FilePlus2 size={17} /></button>
-          <button className="text" disabled={busy} onClick={() => upload.current?.click()}>Add files</button>
-          <input ref={upload} type="file" multiple hidden onChange={async (e) => {
-            const picked = [...(e.target.files ?? [])]
-            e.target.value = ''
-            for (const f of picked) {
-              if (f.size > 8e6) { setError(`${f.name} is larger than 8 MB.`); continue }
-              const isText = /^text\/|json|javascript|svg|xml/.test(f.type) || /\.(jsx?|tsx?|md|csv|css|html)$/.test(f.name)
-              setFile(p.id, cleanPath(f.name), isText ? await f.text() : await blobToDataUrl(f))
-            }
-          }} />
-          {path && <button className="icon" aria-label={`Delete ${path}`} title="Delete file" disabled={busy} onClick={() => confirm(`Delete ${path}?`) && setFile(p.id, path, null)}><Trash2 size={17} /></button>}
+    <Sheet title="Export" onClose={onClose}>
+      <div className="keyform">
+        {p.folder && <p>This project is in the folder <strong>{p.folder.path ?? p.folder.name}</strong>. Everything is saved there as it changes.</p>}
+        <div className="starts one">
+          {!p.folder && canPickFolder && <button disabled={busy || working} onClick={() => void go(async () => { const f = await pickFolder('Choose an empty folder'); if (!f) return false; await useProjects.getState().moveTo(p.id, f) })}><FolderOpen size={22} /><span><strong>Move to a folder on this {DEVICE}</strong><small>Asaf keeps working in it from then on</small></span></button>}
+          <button disabled={empty || working} onClick={() => void go(async () => saveFile(`${safeName(p.name)}.zip`, await zipProject(p.files)))}><Download size={22} /><span><strong>Save as a zip file</strong><small>To send or open somewhere else</small></span></button>
         </div>
-        {error && <p className="err">{error}</p>}
+        {working && <p className="activity"><Spinner /> Working</p>}
+        {error && <p className="err" role="alert">{error}</p>}
       </div>
-      {!path ? <div className="empty small"><p>No files yet.</p></div> : p.files[path].startsWith('data:image') ? <div className="empty small"><img src={p.files[path]} alt={path} /></div> : p.files[path].startsWith('data:') ? <div className="empty small"><p>This file cannot be shown as text.</p></div> : <Editor key={path} path={path} value={p.files[path]} readOnly={busy} onChange={(v) => setFile(p.id, path, v)} />}
-    </div>
+    </Sheet>
   )
 }

@@ -31,6 +31,8 @@ export function isRelayTarget(raw) {
     return false
   }
   if (url.protocol !== 'https:' || url.port || url.username || url.password) return false
+  // Git itself, but nothing else on github.com.
+  if (url.hostname === 'github.com') return /^\/[\w-]+\/[\w.-]+\/(info\/refs|git-upload-pack|git-receive-pack)$/.test(url.pathname)
   return RELAY_HOSTS.includes(url.hostname) || RELAY_SUFFIXES.some((s) => (s.startsWith('.') ? url.hostname.endsWith(s) : url.hostname === s))
 }
 

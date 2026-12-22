@@ -4,8 +4,8 @@ import { sse } from './sse'
 
 describe('relay', () => {
   it('only forwards to known services', () => {
-    for (const ok of ['https://api.deepseek.com/chat/completions', 'https://vidgen.x.ai/a.mp4', 'https://v3.fal.media/x.png']) expect(isRelayTarget(ok)).toBe(true)
-    for (const bad of ['http://api.deepseek.com/', 'https://api.deepseek.com.evil.com/', 'https://evil.com/?api.deepseek.com', 'https://notx.ai/', 'https://169.254.169.254/', 'https://api.deepseek.com:8443/', 'https://u:p@api.deepseek.com/', 'nonsense']) expect(isRelayTarget(bad), bad).toBe(false)
+    for (const ok of ['https://api.deepseek.com/chat/completions', 'https://vidgen.x.ai/a.mp4', 'https://v3.fal.media/x.png', 'https://github.com/a/b.git/info/refs?service=git-upload-pack']) expect(isRelayTarget(ok)).toBe(true)
+    for (const bad of ['http://api.deepseek.com/', 'https://api.deepseek.com.evil.com/', 'https://evil.com/?api.deepseek.com', 'https://notx.ai/', 'https://169.254.169.254/', 'https://api.deepseek.com:8443/', 'https://u:p@api.deepseek.com/', 'https://github.com/login', 'https://github.com/a/b/raw/main/x', 'nonsense']) expect(isRelayTarget(bad), bad).toBe(false)
   })
   it('passes the key on, drops cookies, and never forwards upstream cookies', async () => {
     let seen: Headers | undefined

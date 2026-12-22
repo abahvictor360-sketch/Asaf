@@ -1,6 +1,6 @@
 import DOMPurify from 'dompurify'
 import hljs from 'highlight.js/lib/common'
-import { ArrowUp, Check, ChevronDown, FileText, KeyRound, Paperclip, Search, Square, X } from 'lucide-react'
+import { ArrowUp, Check, ChevronDown, FileText, Film, KeyRound, Paperclip, Search, Square, X } from 'lucide-react'
 import { Marked } from 'marked'
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { toAttachment } from '../lib/files'
@@ -146,8 +146,23 @@ function ModelSheet({ value, onChange, onClose }: { value?: ModelInfo; onChange(
   )
 }
 
-export function Composer({ placeholder, busy, onSend, onStop, children }: { placeholder: string; busy: boolean; onSend(text: string, files: Attachment[]): void; onStop(): void; children?: ReactNode }) {
-  const [text, setText] = useState('')
+interface ComposerProps {
+  placeholder: string
+  busy: boolean
+  onSend(text: string, files: Attachment[], raw: File[]): void
+  onStop(): void
+  children?: ReactNode
+  /** Files to pass on untouched, such as video footage. */
+  raw?(f: File): boolean
+  accept?: string
+  initial?: string
+  initialRaw?: File[]
+  /** Label for a large "add files" button, shown until something is added. */
+  big?: string
+}
+export function Composer({ placeholder, busy, onSend, onStop, children, raw, accept, initial = '', initialRaw = [], big }: ComposerProps) {
+  const [text, setText] = useState(initial)
+  const [raws, setRaws] = useState<File[]>(initialRaw)
   const [files, setFiles] = useState<Attachment[]>([])
   const [error, setError] = useState('')
   const box = useRef<HTMLTextAreaElement>(null)
@@ -160,6 +175,10 @@ export function Composer({ placeholder, busy, onSend, onStop, children }: { plac
   const add = async (list: Iterable<File>) => {
     setError('')
     for (const f of list) {
+      if (raw?.(f)) {
+        setRaws((x) => [...x, f])
+        continue
+      }
       try {
         const a = await toAttachment(f)
         setFiles((x) => [...x, a])
@@ -169,8 +188,9 @@ export function Composer({ placeholder, busy, onSend, onStop, children }: { plac
     }
   }
   const go = () => {
-    if (busy || (!text.trim() && !files.length)) return
-    onSend(text.trim(), files)
+    if (busy || (!text.trim() && !files.length && !raws.length)) return
+    onSend(text.trim(), files, raws)
+    setRaws([])
     setText('')
     setFiles([])
   }
@@ -182,7 +202,8 @@ export function Composer({ placeholder, busy, onSend, onStop, children }: { plac
       onDrop={(e) => (e.preventDefault(), void add(e.dataTransfer.files))}
     >
       {error && <p className="err" role="alert">{error}</p>}
-      {!!files.length && <div className="chips">{files.map((a) => <Chip key={a.id} a={a} onRemove={() => setFiles((x) => x.filter((f) => f !== a))} />)}</div>}
+      {big && !raws.length && <button type="button" className="bigadd" onClick={() => input.current?.click()}><Paperclip size={20} /> {big}</button>}
+      {!!(files.length + raws.length) && <div className="chips">{raws.map((f, i) => <span className="chip" key={i}><Film size={16} /><span>{f.name}</span><button type="button" aria-label={`Remove ${f.name}`} onClick={() => setRaws((x) => x.filter((y) => y !== f))}><X size={14} /></button></span>)}{files.map((a) => <Chip key={a.id} a={a} onRemove={() => setFiles((x) => x.filter((f) => f !== a))} />)}</div>}
       <textarea
         ref={box}
         id="composer"
@@ -207,9 +228,9 @@ export function Composer({ placeholder, busy, onSend, onStop, children }: { plac
       />
       <div className="composer-row">
         <button type="button" className="icon" aria-label="Attach files" title="Attach files" onClick={() => input.current?.click()}><Paperclip size={19} /></button>
-        <input ref={input} type="file" multiple hidden onChange={(e) => (void add([...(e.target.files ?? [])]), (e.target.value = ''))} />
+        <input ref={input} type="file" accept={accept} multiple hidden onChange={(e) => (void add([...(e.target.files ?? [])]), (e.target.value = ''))} />
         {children}
-        {busy ? <button type="button" className="send" aria-label="Stop" title="Stop" onClick={onStop}><Square size={15} fill="currentColor" /></button> : <button className="send" aria-label="Send" title="Send" disabled={!text.trim() && !files.length}><ArrowUp size={20} /></button>}
+        {busy ? <button type="button" className="send" aria-label="Stop" title="Stop" onClick={onStop}><Square size={15} fill="currentColor" /></button> : <button className="send" aria-label="Send" title="Send" disabled={!text.trim() && !files.length && !raws.length}><ArrowUp size={20} /></button>}
       </div>
     </form>
   )
@@ -229,6 +250,7 @@ export function Message({ m, live, children }: { m: ChatMessage; live?: boolean;
       <article className="msg user">
         {!!m.attachments?.length && <div className="chips">{m.attachments.map((a) => <Chip key={a.id} a={a} />)}</div>}
         {m.text && <p>{m.text}</p>}
+        {children}
       </article>
     )
   return (

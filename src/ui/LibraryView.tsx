@@ -2,10 +2,11 @@ import { Download, Pencil, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { safeName, saveFile } from '../lib/files'
 import { errorText, extForType } from '../lib/util'
-import type { MediaKind, MediaTask } from '../providers/types'
+import type { MediaKind } from '../providers/types'
+import { useEdits } from '../store/edits'
 import { loadBlob, useMedia, type Asset } from '../store/media'
 import { CopyButton, Spinner } from './bits'
-import { useHandoff } from './handoff'
+import { useHandoff, type Task } from './handoff'
 import { useNav } from './nav'
 
 const FILTERS: [MediaKind | 'all', string][] = [['all', 'All'], ['image', 'Pictures'], ['video', 'Videos'], ['audio', 'Audio'], ['text', 'Transcripts']]
@@ -47,8 +48,9 @@ export function AssetCard({ a }: { a: Asset }) {
       if (url) URL.revokeObjectURL(url)
     }
   }, [a])
-  const edit: MediaTask | null = a.url ? null : a.kind === 'image' ? 'image-edit' : a.kind === 'video' ? 'video-edit' : null
-  const use = (task: MediaTask) => {
+  const edit: Task | null = a.url ? null : a.kind === 'image' ? 'image-edit' : a.kind === 'video' ? 'studio' : null
+  const use = (task: Task) => {
+    useEdits.getState().open(null)
     useHandoff.getState().set({ task, asset: a })
     useNav.getState().go('create')
   }

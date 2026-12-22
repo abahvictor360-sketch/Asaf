@@ -33,6 +33,8 @@ interface Settings extends Saved {
   connect(id: string, key: string): Promise<boolean>
   refresh(id: string): Promise<boolean>
   disconnect(id: string): Promise<void>
+  /** Save a secret that is not an AI provider's, such as the GitHub token. */
+  setKey(id: string, key: string | null): Promise<void>
   addCustom(name: string, baseUrl: string, key: string): Promise<boolean>
 }
 
@@ -97,6 +99,12 @@ export const useSettings = create<Settings>((set, get) => {
       await saveKeys(keys)
       set((s) => ({ keys, catalogs, custom: s.custom.filter((c) => c.id !== id), status: { ...s.status, [id]: {} } }))
       await persist()
+    },
+    async setKey(id, key) {
+      const { [id]: _, ...rest } = get().keys
+      const keys = key ? { ...rest, [id]: key } : rest
+      await saveKeys(keys)
+      set({ keys })
     },
     async addCustom(name, baseUrl, key) {
       const c: CustomProvider = { id: `custom-${crypto.randomUUID().slice(0, 8)}`, name, baseUrl }

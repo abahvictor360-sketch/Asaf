@@ -32,14 +32,16 @@ export interface ChatMessage {
   provider?: string
   model?: string
   error?: string
-  /** Builder only: project files changed during this turn. */
+  /** Files or results produced during this turn, shown under it. */
   changed?: string[]
+  /** Sent to the model by Asaf, not typed by the person (for example video frames it asked to see). */
+  auto?: boolean
 }
 
 export interface ToolDef {
   name: string
   description: string
-  parameters: { type: 'object'; properties: Record<string, { type: string; description: string }>; required: string[]; additionalProperties: false }
+  parameters: { type: 'object'; properties: Record<string, { type: string; description: string; [more: string]: unknown }>; required: string[]; additionalProperties: false }
 }
 
 export type ChatFormat = 'anthropic' | 'responses' | 'openai' | 'gemini'

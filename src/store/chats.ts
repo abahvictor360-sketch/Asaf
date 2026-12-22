@@ -1,15 +1,18 @@
 import { create } from 'zustand'
-import { errorText, isAbort, uid } from '../lib/util'
-import { runChat } from '../providers'
-import type { Attachment, ChatMessage, ChatRequest, ChatResult, ModelInfo } from '../providers/types'
+import { runLoop } from '../agent/loop'
+import { uid } from '../lib/util'
+import type { Attachment, ChatMessage, ModelInfo, ToolDef } from '../providers/types'
+import { runSkillTool, skillDoing, skillPrompt, skillTools } from '../skills/skills'
 import { db } from './db'
-import { findProvider, useSettings } from './settings'
+import { useSettings } from './settings'
 
 export interface Conversation {
   id: string
   title: string
   /** Fixed when the chat starts, so changing instructions later never rewrites earlier turns. */
   system: string
+  /** Also fixed: the tools for the skills that were on. */
+  tools?: ToolDef[]
   messages: ChatMessage[]
   updatedAt: number
 }
@@ -36,10 +39,17 @@ export const useChats = create<Chats>((set, get) => {
     const abort = new AbortController()
     set((s) => ({ running: { ...s.running, [id]: abort } }))
     const convo = get().list.find((c) => c.id === id)!
-    const msg: ChatMessage = { id: uid(), role: 'assistant', text: '', reasoning: '', provider: model.provider, model: model.id }
-    patch(id, (c) => ({ ...c, messages: [...c.messages, msg] }))
-    const update = (m: ChatMessage) => patch(id, (c) => ({ ...c, messages: [...c.messages.slice(0, -1), m] }))
-    await streamTurn({ model, system: convo.system, messages: convo.messages.filter(sendable), signal: abort.signal }, msg, update)
+    await runLoop({
+      model,
+      signal: abort.signal,
+      system: convo.system,
+      tools: convo.tools,
+      messages: () => get().list.find((c) => c.id === id)?.messages,
+      set: (fn) => patch(id, (c) => ({ ...c, messages: fn(c.messages) })),
+      activity: () => {},
+      doing: skillDoing,
+      run: (call) => runSkillTool(call, 'You are in a plain chat, so scripts cannot be run here. Follow the instructions yourself, or suggest the Build tab if a script is essential.'),
+    })
     set((s) => {
       const { [id]: _, ...running } = s.running
       return { running }
@@ -60,7 +70,7 @@ export const useChats = create<Chats>((set, get) => {
       if (!id || !get().list.some((c) => c.id === id)) {
         id = uid()
         const title = (text || attachments[0]?.name || 'New chat').replace(/\s+/g, ' ').slice(0, 60)
-        const convo: Conversation = { id, title, system: useSettings.getState().instructions, messages: [], updatedAt: Date.now() }
+        const convo: Conversation = { id, title, system: [useSettings.getState().instructions, skillPrompt()].filter(Boolean).join('\n\n'), ...(skillTools().length ? { tools: skillTools() } : {}), messages: [], updatedAt: Date.now() }
         set((s) => ({ list: [convo, ...s.list], current: id }))
       }
       if (get().running[id]) return
@@ -71,7 +81,7 @@ export const useChats = create<Chats>((set, get) => {
     async retry(model) {
       const id = get().current
       if (!id || get().running[id]) return
-      patch(id, (c) => ({ ...c, messages: c.messages.slice(0, c.messages.findLastIndex((m) => m.role === 'user') + 1) }))
+      patch(id, (c) => ({ ...c, messages: c.messages.slice(0, c.messages.findLastIndex((m) => m.role === 'user' && !m.auto) + 1) }))
       await reply(id, model)
     },
     stop: (id) => get().running[id]?.abort(),
@@ -82,47 +92,3 @@ export const useChats = create<Chats>((set, get) => {
     },
   }
 })
-
-/** Turns that failed with nothing to show are kept on screen but not sent back. */
-export const sendable = (m: ChatMessage) => m.role !== 'assistant' || !!m.text || !!m.toolCalls?.length || !!m.raw
-
-const STOP_NOTE: Partial<Record<ChatResult['stop'], string>> = {
-  length: 'The reply hit the model’s length limit and was cut short. Ask it to continue.',
-  refusal: 'The model declined to answer this.',
-}
-
-/** Run one model turn, painting it into `msg` as it streams. Never throws: failures land in msg.error. */
-export async function streamTurn(
-  req: Omit<ChatRequest, 'onText' | 'onReasoning' | 'onTool'> & Partial<Pick<ChatRequest, 'onTool'>>,
-  msg: ChatMessage,
-  update: (m: ChatMessage) => void,
-): Promise<{ msg: ChatMessage; result?: ChatResult }> {
-  const def = findProvider(req.model.provider)
-  let frame = 0
-  const paint = () => {
-    frame ||= requestAnimationFrame(() => {
-      frame = 0
-      update({ ...msg })
-    })
-  }
-  try {
-    if (!def) throw new Error('This provider is no longer connected.')
-    const result = await runChat(def, useSettings.getState().keys[def.id] ?? '', {
-      ...req,
-      onText: (d) => ((msg.text += d), paint()),
-      onReasoning: (d) => ((msg.reasoning = (msg.reasoning ?? '') + d), paint()),
-      onTool: req.onTool ?? (() => {}),
-    })
-    cancelAnimationFrame(frame)
-    // A declined turn has no usable provider record to replay.
-    const keepRaw = result.raw && result.stop !== 'refusal' && result.stop !== 'length'
-    msg = { ...msg, text: result.text, reasoning: result.reasoning || msg.reasoning, ...(result.toolCalls.length ? { toolCalls: result.toolCalls } : {}), ...(keepRaw ? { raw: { format: def.chat!, provider: def.id, data: result.raw } } : {}), error: STOP_NOTE[result.stop] ?? (result.text || result.toolCalls.length ? undefined : 'The model sent an empty reply.') }
-    update(msg)
-    return { msg, result }
-  } catch (e) {
-    cancelAnimationFrame(frame)
-    msg = { ...msg, error: isAbort(e) || req.signal.aborted ? 'Stopped.' : errorText(e) }
-    update(msg)
-    return { msg }
-  }
-}

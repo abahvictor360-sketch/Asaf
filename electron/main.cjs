@@ -2,6 +2,7 @@ const { app, BrowserWindow, Menu, ipcMain, net, protocol, safeStorage, shell } =
 const fs = require('node:fs')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
+const workspace = require('./workspace.cjs')
 
 const DIST = path.join(__dirname, '..', 'dist')
 const ORIGIN = 'asaf://app'
@@ -55,6 +56,18 @@ ipcMain.handle('secrets:save', (e, json) => {
 })
 
 let win
+const ws = workspace((e) => win && !win.isDestroyed() && win.webContents.send('ws:event', e))
+ipcMain.handle('ws', async (e, method, ...args) => {
+  if (!fromApp(e) || !Object.hasOwn(ws, method)) throw new Error('Not allowed')
+  // Electron buries messages of thrown errors, so send them back as data.
+  try {
+    return { ok: await ws[method](...args) }
+  } catch (err) {
+    return { error: String(err?.message ?? err) }
+  }
+})
+app.on('will-quit', workspace.stopAll)
+
 function open() {
   win = new BrowserWindow({
     width: 1280,
