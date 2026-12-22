@@ -1,0 +1,19 @@
+<!doctype html>
+<!-- Runs AI-generated apps. Always loaded in an iframe sandboxed without same-origin
+     access, so code here cannot read Asaf's storage, API keys or page. -->
+<html>
+  <head><meta charset="utf-8" /><title>Preview</title></head>
+  <body>
+    <script>
+      if (window.parent !== window) {
+        addEventListener('message', function (e) {
+          if (e.source !== window.parent || !e.data || e.data.type !== 'asaf-render') return
+          document.open()
+          document.write(e.data.html)
+          document.close()
+        }, { once: true })
+        parent.postMessage({ type: 'asaf-ready' }, '*')
+      }
+    </script>
+  </body>
+</html>

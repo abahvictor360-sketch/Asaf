@@ -1,0 +1,292 @@
+import { init, parse } from 'es-module-lexer/js' // the plain-JS build; the WebAssembly one is blocked by our content policy
+import { transform, type Transform } from 'sucrase'
+import type { Files } from '../store/projects'
+
+/**
+ * Turns a project's files into one self-contained page, entirely on this device.
+ * Local modules become data: links joined by an import map; npm packages load from esm.sh.
+ */
+export async function bundle(files: Files, page?: string): Promise<{ html: string; errors: string[] }> {
+  await init
+  const errors: string[] = []
+  const entry = page && page in files ? page : ['index.html', 'public/index.html', 'src/index.html'].find((p) => p in files)
+  const doc = new DOMParser().parseFromString(entry ? files[entry] : fallbackPage(files), 'text/html')
+  const from = entry ?? 'index.html'
+  const imports: Record<string, string> = {}
+  const deps = readDeps(files)
+  const done = new Set<string>()
+
+  const usePackage = (spec: string) => {
+    if (imports[spec]) return
+    const [, name, sub = ''] = /^((?:@[^/]+\/)?[^/]+)(\/.*)?$/.exec(spec) ?? [, spec]
+    const version = deps[name!] ? `@${encodeURIComponent(deps[name!])}` : ''
+    // One shared copy of React, or hooks break.
+    const isReact = name === 'react' || name === 'react-dom'
+    imports[spec] = `https://esm.sh/${name}${version}${sub}?external=react${isReact ? '' : ',react-dom'}`
+    if (name !== 'react') {
+      for (const r of ['react', 'react/jsx-runtime']) imports[r] ??= `https://esm.sh/react${deps.react ? `@${encodeURIComponent(deps.react)}` : ''}${r.slice(5)}`
+      if (!isReact) imports['react-dom'] ??= `https://esm.sh/react-dom${deps['react-dom'] ? `@${encodeURIComponent(deps['react-dom'])}` : ''}?external=react`
+    } else {
+      imports[spec] = `https://esm.sh/react${version}${sub}`
+    }
+  }
+
+  const compile = (code: string, path: string): string => {
+    const ext = path.split('.').pop()!
+    let js = code
+    if (/^(jsx|tsx|ts|js|mjs)$/.test(ext)) {
+      const transforms: Transform[] = []
+      if (ext === 'ts' || ext === 'tsx') transforms.push('typescript')
+      if (ext !== 'ts') transforms.push('jsx')
+      try {
+        js = transform(code, { transforms, jsxRuntime: 'automatic', production: true, filePath: path }).code
+      } catch (e) {
+        errors.push(`${path}: ${(e as Error).message.replace(`Error transforming ${path}: `, '')}`)
+        return ''
+      }
+    }
+    let parsed
+    try {
+      ;[parsed] = parse(js, path)
+    } catch (e) {
+      errors.push(`${path}: ${(e as Error).message}`)
+      return ''
+    }
+    let out = ''
+    let last = 0
+    for (const imp of parsed) {
+      if (!imp.specifier || (imp.type === 'dynamic' && imp.glob)) continue
+      const spec = rewrite(imp.specifier, path)
+      // Dynamic imports include their quotes in the range; static ones do not.
+      out += js.slice(last, imp.start) + (imp.type === 'dynamic' ? JSON.stringify(spec) : spec)
+      last = imp.end
+    }
+    return out + js.slice(last)
+  }
+
+  const rewrite = (spec: string, importer: string): string => {
+    if (/^(https?:|data:|blob:)/.test(spec)) return spec
+    if (!/^[./]|^@\//.test(spec)) {
+      usePackage(spec)
+      return spec
+    }
+    const target = resolve(files, spec, importer)
+    if (!target) {
+      errors.push(`${importer}: cannot find "${spec}"`)
+      return spec
+    }
+    addModule(target)
+    return `asaf/${target}`
+  }
+
+  const addModule = (path: string) => {
+    if (done.has(path)) return
+    done.add(path)
+    const code = files[path]
+    let js: string
+    if (/\.css$/.test(path)) js = `const s=document.createElement('style');s.textContent=${JSON.stringify(inlineCss(files, code, path))};document.head.append(s);export default {}`
+    else if (/\.json$/.test(path)) js = `export default ${code}`
+    else if (/\.(m?jsx?|tsx?)$/.test(path)) js = compile(code, path)
+    else js = `export default ${JSON.stringify(asUrl(path, code))}`
+    imports[`asaf/${path}`] = jsUrl(`${js}\n//# sourceURL=${path}`)
+  }
+
+  for (const el of doc.querySelectorAll<HTMLLinkElement>('link[href]')) {
+    const target = resolve(files, el.getAttribute('href')!, from)
+    if (!target) continue
+    if (el.rel === 'stylesheet') {
+      const style = doc.createElement('style')
+      style.textContent = inlineCss(files, files[target], target)
+      el.replaceWith(style)
+    } else if (el.rel === 'manifest') el.remove()
+    else el.href = asUrl(target, files[target])
+  }
+  for (const el of doc.querySelectorAll<HTMLScriptElement>('script')) {
+    const src = el.getAttribute('src')
+    const type = el.type
+    if (src) {
+      if (/^(https?:)?\/\//.test(src)) continue
+      const target = resolve(files, src, from)
+      if (!target) {
+        errors.push(`${from}: cannot find script "${src}"`)
+        el.remove()
+        continue
+      }
+      el.removeAttribute('src')
+      if (type === 'module' || /\.(jsx|tsx?)$/.test(target)) {
+        addModule(target)
+        el.type = 'module'
+        el.textContent = `import ${JSON.stringify(`asaf/${target}`)}`
+      } else {
+        // Classic scripts loaded with defer expect the page to be ready; inline scripts ignore defer.
+        el.textContent = safeScript(files[target])
+        if (el.hasAttribute('defer') || el.hasAttribute('async')) {
+          el.removeAttribute('defer')
+          el.removeAttribute('async')
+          doc.body.append(el)
+        }
+      }
+    } else if (type === 'module' && el.textContent) {
+      el.textContent = safeScript(compile(el.textContent, `${from}.js`))
+    }
+  }
+  for (const el of doc.querySelectorAll('img[src],source[src],video[src],audio[src]')) {
+    const target = resolve(files, el.getAttribute('src')!, from)
+    if (target) el.setAttribute('src', asUrl(target, files[target]))
+  }
+
+  const map = doc.createElement('script')
+  map.type = 'importmap'
+  const own = doc.querySelector('script[type=importmap]')
+  try {
+    if (own?.textContent) Object.assign(imports, JSON.parse(own.textContent).imports)
+  } catch {
+    errors.push(`${from}: the import map is not valid JSON`)
+  }
+  own?.remove()
+  map.textContent = safeScript(JSON.stringify({ imports }))
+  const shim = doc.createElement('script')
+  const data = Object.fromEntries(Object.entries(files).filter(([p]) => /\.(json|csv|txt|md|svg|xml|geojson)$/.test(p)))
+  shim.textContent = `(${pageShim})(${safeScript(JSON.stringify({ data, pages: Object.keys(files).filter((p) => p.endsWith('.html')), from }))})`
+  doc.head.prepend(shim, map)
+  return { html: '<!doctype html>\n' + doc.documentElement.outerHTML, errors }
+}
+
+const safeScript = (s: string) => s.replace(/<\/(script)/gi, '<\\/$1').replace(/<!--/g, '<\\!--')
+const jsUrl = (js: string) => `data:text/javascript;charset=utf-8,${encodeURIComponent(js)}`
+
+function fallbackPage(files: Files): string {
+  const main = ['src/main.tsx', 'src/main.jsx', 'src/index.tsx', 'src/index.jsx', 'main.jsx', 'main.js', 'app.js', 'index.js'].find((p) => p in files)
+  return main ? `<body><div id="root"></div><script type="module" src="/${main}"></script></body>` : '<body style="font:16px system-ui;padding:2rem;color:#777">This project has no index.html yet.</body>'
+}
+
+function readDeps(files: Files): Record<string, string> {
+  try {
+    return JSON.parse(files['package.json'] ?? '{}').dependencies ?? {}
+  } catch {
+    return {}
+  }
+}
+
+export function resolve(files: Files, spec: string, importer: string): string | null {
+  if (!spec || /^([a-z]+:|\/\/|#)/i.test(spec)) return null
+  spec = spec.split(/[?#]/)[0]
+  let parts: string[]
+  if (spec.startsWith('@/')) parts = ['src', ...spec.slice(2).split('/')]
+  else if (spec.startsWith('/')) parts = spec.slice(1).split('/')
+  else parts = [...importer.split('/').slice(0, -1), ...spec.split('/')]
+  const out: string[] = []
+  for (const p of parts) {
+    if (p === '..') out.pop()
+    else if (p && p !== '.') out.push(p)
+  }
+  const base = out.join('/')
+  const options = [base, `public/${base}`, ...['js', 'jsx', 'ts', 'tsx', 'mjs', 'json'].flatMap((e) => [`${base}.${e}`, `${base}/index.${e}`]), base.replace(/\.js$/, '.ts'), base.replace(/\.jsx?$/, '.tsx')]
+  return options.find((o) => Object.hasOwn(files, o)) ?? null
+}
+
+const TYPES: Record<string, string> = { svg: 'image/svg+xml', json: 'application/json', css: 'text/css', html: 'text/html', js: 'text/javascript' }
+function asUrl(path: string, content: string): string {
+  if (content.startsWith('data:')) return content
+  return `data:${TYPES[path.split('.').pop()!] ?? 'text/plain'};charset=utf-8,${encodeURIComponent(content)}`
+}
+
+function inlineCss(files: Files, css: string, path: string, depth = 0): string {
+  return css
+    .replace(/@import\s+(?:url\()?["']([^"']+)["']\)?\s*;/g, (all, spec) => {
+      const t = resolve(files, spec, path)
+      return t && depth < 5 ? inlineCss(files, files[t], t, depth + 1) : all
+    })
+    .replace(/url\(\s*(["']?)([^"')]+)\1\s*\)/g, (all, _q, spec) => {
+      const t = resolve(files, spec, path)
+      return t ? `url("${asUrl(t, files[t])}")` : all
+    })
+}
+
+/** Runs first inside the preview. Reports problems and stands in for features a sandbox turns off. */
+function pageShim(cfg: { data: Record<string, string>; pages: string[]; from: string }) {
+  const post = (type: string, value: unknown) => window.parent.postMessage({ type, value }, '*')
+  const show = (v: unknown) => {
+    if (v instanceof Error) return v.stack?.includes(v.message) ? v.stack : `${v.name}: ${v.message}`
+    if (typeof v === 'object' && v) {
+      try {
+        return JSON.stringify(v)
+      } catch {
+        /* circular */
+      }
+    }
+    return String(v)
+  }
+  for (const level of ['log', 'info', 'warn', 'error'] as const) {
+    const orig = console[level]
+    console[level] = (...a: unknown[]) => {
+      orig.apply(console, a)
+      post('asaf-console', { level, text: a.map(show).join(' ').slice(0, 2000) })
+    }
+  }
+  addEventListener(
+    'error',
+    (e) => {
+      const el = e.target as (HTMLElement & { src?: string; href?: string }) | null
+      if (e.message) post('asaf-console', { level: 'error', text: e.error ? show(e.error) : e.message })
+      else if (el && el !== (window as unknown)) post('asaf-console', { level: 'error', text: `Could not load ${el.src || el.href || el.tagName}` })
+    },
+    true,
+  )
+  addEventListener('unhandledrejection', (e) => post('asaf-console', { level: 'error', text: `Unhandled promise error: ${show(e.reason)}` }))
+
+  const memory = () => {
+    const m = new Map<string, string>()
+    return {
+      getItem: (k: string) => m.get(String(k)) ?? null,
+      setItem: (k: string, v: string) => void m.set(String(k), String(v)),
+      removeItem: (k: string) => void m.delete(String(k)),
+      clear: () => m.clear(),
+      key: (i: number) => [...m.keys()][i] ?? null,
+      get length() {
+        return m.size
+      },
+    }
+  }
+  for (const k of ['localStorage', 'sessionStorage']) {
+    try {
+      void (window as any)[k].length
+    } catch {
+      Object.defineProperty(window, k, { value: memory(), configurable: true })
+    }
+  }
+
+  const clean = (u: string) => u.split(/[?#]/)[0].replace(/^(\.\/|\/)+/, '')
+  const realFetch = window.fetch
+  window.fetch = (input, init) => {
+    const u = typeof input === 'string' ? input : ''
+    if (u && !/^[a-z]+:/i.test(u)) {
+      const p = clean(u)
+      const hit = cfg.data[p] ?? cfg.data[`public/${p}`]
+      return Promise.resolve(hit === undefined ? new Response('Not found', { status: 404 }) : new Response(hit))
+    }
+    return realFetch(input, init)
+  }
+  addEventListener('click', (e) => {
+    const a = (e.target as Element | null)?.closest?.('a[href]')
+    const href = a?.getAttribute('href')
+    if (!href || e.defaultPrevented) return
+    if (href.startsWith('#')) {
+      // Without this the sandboxed page would navigate away instead of scrolling.
+      e.preventDefault()
+      if (href.length > 1) document.getElementById(href.slice(1))?.scrollIntoView({ behavior: 'smooth' })
+      if (location.hash !== href) {
+        try {
+          history.replaceState(null, '', href)
+        } catch {
+          /* not allowed in a sandbox */
+        }
+      }
+    } else if (!/^[a-z]+:|^\/\//i.test(href)) {
+      const p = clean(href) || 'index.html'
+      const page = cfg.pages.find((x) => x === p || x === `${p}.html` || x === `${p}/index.html`)
+      e.preventDefault()
+      if (page) post('asaf-navigate', page)
+    }
+  })
+}
