@@ -1,6 +1,7 @@
 import { Check, ExternalLink, Eye, EyeOff, Plus, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
 import { platform } from '../lib/platform'
+import { hasRelay } from '../lib/transport'
 import { PROVIDERS, customDef, type ProviderDef } from '../providers/registry'
 import { keysEncrypted } from '../store/secrets'
 import { isConnected, useSettings } from '../store/settings'
@@ -18,6 +19,8 @@ const WHERE = {
   web: 'Keys are kept in this browser without encryption. On a shared computer, use the desktop or phone app instead.',
 }
 
+const reachable = (p: ProviderDef) => hasRelay || !!p.browserOk
+
 export function SettingsView() {
   const s = useSettings()
   const [open, setOpen] = useState<ProviderDef>()
@@ -33,7 +36,7 @@ export function SettingsView() {
     return (
       <li key={p.id}><button onClick={() => setOpen(p)}>
         <span><strong>{p.name}</strong><small>{p.blurb}</small></span>
-        {isConnected(s.keys, p.id) ? <em><Check size={16} /> {n} models</em> : <em className="add">Add key</em>}
+        {isConnected(s.keys, p.id) ? <em><Check size={16} /> {n} models</em> : reachable(p) ? <em className="add">Add key</em> : <em>Apps only</em>}
       </button></li>
     )
   }
@@ -43,7 +46,7 @@ export function SettingsView() {
       <div className="scroller"><div className="settings">
         <section>
           <h2>API keys</h2>
-          <p>Your key goes straight from this device to the service it belongs to, and that service bills you. {platform === 'desktop' && !keysEncrypted ? 'This computer has no system keyring, so keys are saved without encryption.' : WHERE[platform]}{platform === 'web' && ' Services that refuse calls from web pages are reached through this website’s relay, which does not store keys.'}</p>
+          <p>Your key goes straight from this device to the service it belongs to, and that service bills you. {platform === 'desktop' && !keysEncrypted ? 'This computer has no system keyring, so keys are saved without encryption.' : WHERE[platform]}{platform === 'web' && hasRelay && ' Services that refuse calls from web pages are reached through this website’s relay, which does not store keys.'}{!hasRelay && ' Services marked “Apps only” refuse calls from web pages, so they need the Android or computer app.'}</p>
           {!!on.length && <ul className="providers on">{on.map(row)}</ul>}
           <ul className="providers">{off.map(row)}<li><button onClick={() => setAdding(true)}><span><strong>Another service</strong><small>Anything that speaks the OpenAI format, including Ollama and LM Studio</small></span><em className="add"><Plus size={16} /></em></button></li></ul>
         </section>
@@ -89,6 +92,7 @@ function KeySheet({ p, onClose }: { p: ProviderDef; onClose(): void }) {
   const connected = isConnected(s.keys, p.id)
   const st = s.status[p.id]
   const c = s.catalogs[p.id]
+  if (!reachable(p) && !connected) return <Sheet title={p.name} onClose={onClose}><div className="keyform"><p>{p.name} refuses calls from web pages, so it does not work in the browser version. Use Asaf on Android or a computer for it.</p><p className="quiet">OpenRouter works here, and offers models from many companies with one key.</p></div></Sheet>
   return (
     <Sheet title={p.name} onClose={onClose}>
       <form className="keyform" onSubmit={async (e) => { e.preventDefault(); if (key.trim() && (await s.connect(p.id, key))) setKey('') }}>

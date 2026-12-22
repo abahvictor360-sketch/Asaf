@@ -11,10 +11,17 @@ import { base64ToBytes, blobToBase64 } from './util'
  */
 export type Route = { browserOk: boolean }
 
+/** A copy on plain web hosting, such as GitHub Pages, lives in a sub-folder and has nothing to pass calls along. */
+export const hasRelay = platform !== 'web' || import.meta.env.BASE_URL === '/'
+const noRelay = (url: string) => new Error(`${hostOf(url)} does not accept calls from web pages, and this copy of Asaf has no relay for it. Use the desktop or phone app instead.`)
+
 export async function send(url: string, init: RequestInit, route: Route): Promise<Response> {
   if (platform === 'desktop') return viaRelay('/__relay', url, init)
   if (isNative) return route.browserOk ? direct(url, init) : nativeFetch(url, init)
-  return route.browserOk ? direct(url, init) : viaRelay('/api/proxy', url, init)
+  if (route.browserOk) return direct(url, init)
+  // Stop here, or the key would be sent to the web host.
+  if (!hasRelay) throw noRelay(url)
+  return viaRelay('/api/proxy', url, init)
 }
 
 async function direct(url: string, init: RequestInit) {
@@ -37,7 +44,7 @@ async function viaRelay(path: string, url: string, init: RequestInit) {
     throw new Error(`Could not reach ${hostOf(url)}. Check your internet connection.`)
   }
   if (!res.headers.has('x-asaf-relay')) {
-    throw new Error(`${hostOf(url)} does not accept calls from web pages, and this copy of Asaf has no relay for it. Use the desktop or phone app instead.`)
+    throw noRelay(url)
   }
   return res
 }
