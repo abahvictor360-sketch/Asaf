@@ -50,6 +50,7 @@ async function mock(page, state) {
       const file = u.pathname.split('/').at(-1)
       return route.fulfill({ headers: { ...cors, 'content-type': file.endsWith('js') ? 'text/javascript' : file.endsWith('.wasm') ? 'application/wasm' : 'application/octet-stream' }, body: readFileSync(`${process.env.PYTHON}/${file}`) })
     }
+    if (u.host === 'live.example') return route.fulfill({ contentType: 'text/html', body: '<title>Live</title><h1>A live site</h1>' })
     if (u.host === 'huggingface.co') {
       if (u.pathname === '/api/models') return json(route, [{ id: 'maker/tiny-GGUF', downloads: 1234 }])
       if (u.pathname === '/api/models/maker/tiny-GGUF/tree/main') return json(route, [{ type: 'file', path: 'tiny-Q8_0.gguf', size: MODEL.length * 2 }, { type: 'file', path: 'tiny-Q4_K_M.gguf', size: MODEL.length }, { type: 'file', path: 'README.md', size: 9 }])
@@ -661,6 +662,27 @@ flows.push(
     assert.ok(said.length > 5)
     assert.equal(await page.locator('.err').count(), 0)
     await shot('chat')
+  }),
+  session('browser', { viewport: { width: 820, height: 1180 }, hasTouch: true }, async ({ page, shot, go }) => {
+    await go('Build')
+    await page.getByRole('button', { name: /^Open a website/ }).tap()
+    await page.getByLabel('Web address').fill('live.example')
+    await shot('ask')
+    await page.getByRole('button', { name: 'Open', exact: true }).tap()
+    const site = page.frameLocator('iframe[title="Website"]')
+    await site.getByText('A live site').waitFor()
+    await page.getByText(/Many sites refuse/).waitFor()
+    await shot('site')
+    // Asaf's own pages are cut off from Asaf when shown here.
+    const address = page.getByLabel('Address')
+    await address.fill(new URL('preview.html', page.url()).href)
+    await address.press('Enter')
+    await page.waitForFunction(() => !document.querySelector('iframe').sandbox.contains('allow-same-origin'))
+    await address.fill('http://plain.example')
+    await address.press('Enter')
+    await page.getByText(/only show secure/).waitFor()
+    await page.getByRole('button', { name: 'Close', exact: true }).tap()
+    await page.getByText('What should we build?').waitFor()
   }),
   session('site-media', { viewport: { width: 1280, height: 800 } }, async ({ page, state, shot, go, connect, close }) => {
     await connect('Anthropic', 'good')

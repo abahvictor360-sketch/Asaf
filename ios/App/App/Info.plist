@@ -59,6 +59,15 @@
 	<string>Add reminders you ask Asaf to add.</string>
 	<key>NSRemindersUsageDescription</key>
 	<string>Add reminders you ask Asaf to add.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoadsInWebContent</key>
+		<true/>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Show websites running on your computer.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Take a photo or video to attach to a chat or edit.</string>
 	<key>NSMicrophoneUsageDescription</key>

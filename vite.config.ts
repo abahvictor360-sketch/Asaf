@@ -14,7 +14,7 @@ const CSP = [
   "media-src 'self' data: blob: https:",
   "font-src 'self' data:",
   "connect-src 'self' data: blob: https: http://localhost:* http://127.0.0.1:*",
-  "frame-src 'self' http://localhost:*",
+  "frame-src 'self' https: http://localhost:* http://127.0.0.1:*",
   "worker-src 'self' blob:",
   "object-src 'none'",
   "base-uri 'none'",

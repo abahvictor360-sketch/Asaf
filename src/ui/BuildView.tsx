@@ -1,4 +1,4 @@
-import { ArrowLeft, Download, Folder, FolderOpen, GitBranch, KeyRound, Lock, Play, Undo2, Zap } from 'lucide-react'
+import { ArrowLeft, Download, Folder, FolderOpen, GitBranch, Globe, KeyRound, Lock, Play, Undo2, Zap } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import type { LogLine } from '../builder/runner'
 import { canPickFolder, childFolder, openRef, pickFolder, type FolderRef } from '../workspace/folder'
@@ -11,6 +11,7 @@ import { useProjects, type Files, type Project } from '../store/projects'
 import { resolveChat, useSettings } from '../store/settings'
 import { publicVars } from '../lib/env'
 import { envFor } from '../workspace/env'
+import { AddressSheet, Browser } from './Browser'
 import { VariablesSheet } from './Variables'
 import { MenuButton } from './App'
 import { Composer, ConnectFirst, Message, Asking, ModelPicker, Ran, Sheet, Spinner, useStickToEnd } from './bits'
@@ -31,10 +32,13 @@ export function BuildView() {
   const model = resolveChat(s, s.buildModel ?? s.chatModel)
   const [place, setPlace] = useState<{ parent: FolderRef; sub?: string }>()
   const [cloning, setCloning] = useState(false)
+  const [asking, setAsking] = useState(false)
+  const [site, setSite] = useState<string>()
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const importer = useRef<HTMLInputElement>(null)
   if (project) return <Workspace key={project.id} p={project} />
+  if (site) return <div className="page browse"><Browser start={site} lead={<MenuButton />} onClose={() => setSite(undefined)} closeLabel="Close" /></div>
 
   const attempt = async (what: string, fn: () => Promise<unknown>) => {
     setError('')
@@ -90,6 +94,7 @@ export function BuildView() {
         <div className="starts">
           <button onClick={() => (canPickFolder ? void openFolder() : importer.current?.click())} disabled={!!busy}><FolderOpen size={22} /><span><strong>Open a folder</strong><small>{canPickFolder ? `Work on a project on this ${DEVICE}` : 'Bring in a copy of a project'}</small></span></button>
           <button onClick={() => setCloning(true)} disabled={!!busy}><GitBranch size={22} /><span><strong>Clone from GitHub</strong><small>Get a repository and work on it here</small></span></button>
+          <button onClick={() => setAsking(true)}><Globe size={22} /><span><strong>Open a website</strong><small>Look at a live site, or one running on your {isNative ? 'network' : 'computer'}</small></span></button>
           <input ref={(el) => { importer.current = el; el?.setAttribute('webkitdirectory', '') }} type="file" hidden onChange={(e) => { const f = [...(e.target.files ?? [])]; e.target.value = ''; if (f.length) void importCopy(f) }} />
         </div>
         {busy && <p className="activity"><Spinner /> {busy}</p>}
@@ -115,6 +120,7 @@ export function BuildView() {
           <Composer placeholder="I want an app that…" busy={!!busy} onStop={() => {}} onSend={start}><ModelPicker value={model} onChange={(buildModel) => s.update({ buildModel })} /></Composer>
         </>
       )}
+      {asking && <AddressSheet onGo={(url) => (setAsking(false), setSite(url))} onClose={() => setAsking(false)} />}
       {cloning && <CloneSheet onClose={() => setCloning(false)} />}
     </div>
   )

@@ -404,3 +404,11 @@ progress::-webkit-progress-bar { background: var(--line); } progress::-webkit-pr
 @media (max-width: 560px) { .linkform { display: grid; } .linkform button { justify-self: start; } }
 .model-list.files { max-height: 40vh; overflow-y: auto; }
 a.icon { color: inherit; }
+.address { flex: 1; min-width: 0; }
+.address input { width: 100%; height: 36px; padding: 0 10px; border: 1px solid transparent; border-radius: 8px; background: none; color: inherit; font-size: 16px; text-overflow: ellipsis; }
+.address input:hover, .address input:focus { border-color: var(--line); color: var(--ink); }
+.preview webview { flex: 1; width: 100%; background: #fff; }
+.preview webview.gone { flex: none; height: 0; }
+.preview .hint { margin: 0; padding: 8px 14px; font-size: 14px; color: var(--dim); border-top: 1px solid var(--line); }
+.browse .preview { flex: 1; min-height: 0; }
+.bar button.text { flex: none; padding: 0 12px; }

@@ -28,6 +28,10 @@ Expect simpler answers than from the large online models, most of all in Build. 
 
 Set them for one project (the key button in Build) or for every project (Settings). Commands, the terminal, Node and Python get all of them. Web pages only get names that start with `VITE_`, `PUBLIC_`, `NEXT_PUBLIC_`, `REACT_APP_` or a similar prefix that marks them as public. AI models see the names, and values are taken out of command output before it is sent to them. They are stored with your keys and never written into the project.
 
+### Browser
+
+**Build → Open a website**, or type an address above any project's preview. A port number such as `3000` opens a site running on the same computer. On a phone, use the computer's network address, such as `192.168.1.20:5173`. The computer and phone apps show any site. In the browser version, sites that refuse to open inside another page stay empty and need a new tab.
+
 ### Skills and extensions
 
 135 community skills are included; their authors and licences are in `public/skills/LICENSES.txt`. Add more from a file, a folder or a GitHub repository. Extensions are MCP servers.

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, Menu, ipcMain, net, protocol, safeStorage, shell } = require('electron')
+const { app, BrowserWindow, dialog, Menu, ipcMain, net, protocol, safeStorage, session, shell } = require('electron')
 const fs = require('node:fs')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
@@ -58,6 +58,7 @@ ipcMain.handle('secrets:save', (e, json) => {
   return { encrypted: sealed }
 })
 
+const BROWSER = 'persist:browser'
 let win
 const ws = workspace((e) => win && !win.isDestroyed() && win.webContents.send('ws:event', e))
 ipcMain.handle('ws', async (e, method, ...args) => {
@@ -79,7 +80,7 @@ function open() {
     minHeight: 560,
     backgroundColor: '#171615',
     icon: path.join(DIST, 'icon-512.png'),
-    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: true, backgroundThrottling: false },
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, webviewTag: true, spellcheck: true, backgroundThrottling: false },
   })
   const external = (url) => {
     if (/^https?:/.test(url)) shell.openExternal(url)
@@ -87,6 +88,18 @@ function open() {
   win.webContents.setWindowOpenHandler(({ url }) => {
     external(url)
     return { action: 'deny' }
+  })
+  // The built-in browser shows any site, so its pages get no access to the app or the computer.
+  win.webContents.on('will-attach-webview', (e, prefs, params) => {
+    if (!/^https?:/.test(params.src) || params.partition !== BROWSER) return e.preventDefault()
+    delete prefs.preload
+    Object.assign(prefs, { nodeIntegration: false, nodeIntegrationInSubFrames: false, contextIsolation: true, sandbox: true, webSecurity: true })
+  })
+  win.webContents.on('did-attach-webview', (_e, guest) => {
+    guest.setWindowOpenHandler(({ url }) => {
+      if (/^https?:/.test(url)) void guest.loadURL(url).catch(() => {})
+      return { action: 'deny' }
+    })
   })
   win.webContents.on('will-navigate', (e, url) => {
     if (!url.startsWith(ORIGIN + '/')) {
@@ -115,6 +128,11 @@ app.on('second-instance', () => {
 app.on('window-all-closed', () => process.platform !== 'darwin' && app.quit())
 app.whenReady().then(() => {
   protocol.handle('asaf', handle)
+  // Sites on this computer may use the camera and microphone while they are being built. Others may not.
+  const mayUse = (permission, url) => ['clipboard-sanitized-write', 'fullscreen'].includes(permission) || (permission === 'media' && /^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(url ?? ''))
+  const sites = session.fromPartition(BROWSER)
+  sites.setPermissionRequestHandler((_wc, permission, done, details) => done(mayUse(permission, details.requestingUrl)))
+  sites.setPermissionCheckHandler((_wc, permission, origin) => mayUse(permission, origin))
   if (process.platform !== 'darwin') Menu.setApplicationMenu(null)
   open()
   app.on('activate', () => BrowserWindow.getAllWindows().length === 0 && open())

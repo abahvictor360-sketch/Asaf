@@ -21,6 +21,11 @@ const PAGE = '<!doctype html><html><head></head><body><h1>Hello desktop</h1><p i
 const MODEL = process.env.GGUF ? readFileSync(process.env.GGUF) : Buffer.concat([Buffer.from('GGUF'), Buffer.alloc(3_000_000, 7)])
 const ranges = []
 const api = createServer(async (req, res) => {
+  if (req.url.startsWith('/site')) {
+    const two = req.url.endsWith('two')
+    res.writeHead(200, { 'content-type': 'text/html', 'x-frame-options': 'DENY', 'content-security-policy': "frame-ancestors 'none'" })
+    return res.end(`<title>${two ? 'Second page' : 'Strict site'}</title><h1>${two ? 'Second page' : 'This site refuses to be framed'}</h1><a href="/site/two" target="_blank">Next</a>`)
+  }
   if (req.url === '/files/tiny-model.gguf') {
     const m = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '')
     ranges.push(req.headers.range)
@@ -162,7 +167,33 @@ try {
   await ask('Serve it', [['run_command', { command: 'node ../serve.cjs', background: true }]], 'Serving.')
   await page.getByText('Serving.').waitFor({ timeout: 20_000 })
   await page.getByRole('button', { name: 'Preview', exact: true }).click()
-  await page.frameLocator('iframe[title="App preview"]').getByText('Shop page, served').waitFor()
+  // It opens in the built-in browser, which also shows other sites, even ones that refuse to be inside a page.
+  const inside = (js) => page.evaluate((js) => document.querySelector('webview').executeJavaScript(js), js).catch(() => '')
+  const shows = async (js, want) => {
+    let got
+    for (let i = 0; i < 100; i++, await wait(150)) if ((got = await inside(js)) === want) return
+    assert.equal(got, want, js)
+  }
+  await page.locator('webview').waitFor()
+  await shows(`document.body.innerText.includes('Shop page, served')`, true)
+  const address = page.locator('.preview').getByLabel('Address')
+  await address.fill(`${api.address().port}/site`)
+  await address.press('Enter')
+  await shows('document.title', 'Strict site')
+  assert.equal(await inside('typeof require + typeof process + typeof window.asafDesktop'), 'undefinedundefinedundefined')
+  assert.equal(await inside(`fetch('asaf://app/index.html').then(() => 'read', () => 'blocked')`), 'blocked')
+  assert.equal(await inside(`navigator.geolocation ? new Promise((r) => navigator.geolocation.getCurrentPosition(() => r('found'), (e) => r('refused' + e.code))) : 'none'`), 'refused1')
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/desktop-browser.png` })
+  await inside(`document.querySelector('a').click()`)
+  await shows('document.title', 'Second page')
+  assert.match(await address.inputValue(), /\/site\/two$/)
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await shows('document.title', 'Strict site')
+  await address.fill('localhost:9')
+  await address.press('Enter')
+  await page.getByText(/could not be opened|Nothing is running/).waitFor()
+  await page.getByRole('button', { name: 'Back to app' }).click()
+  await page.locator('webview').waitFor({ state: 'detached' })
 
   await page.getByRole('button', { name: 'GitHub', exact: true }).click()
   await page.getByText('2 changed files').waitFor()
