@@ -66,7 +66,7 @@ export function App() {
   if (!ready) return <div className="boot"><Logo size={56} /></div>
 
   return (
-    <div className="shell" data-drawer={drawer || undefined}>
+    <div className="shell" data-tab={tab} data-drawer={drawer || undefined}>
       <aside className="side">
         <div className="brand"><Logo size={28} /> Asaf</div>
         <nav className="side-nav" aria-label="Main">

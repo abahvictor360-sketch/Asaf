@@ -1,4 +1,4 @@
-import { Braces, Check, CloudOff, ExternalLink, Eye, EyeOff, GitBranch, KeyRound, MessageSquareText, Palette, Plug, Plus, RefreshCw, Sparkles, type LucideIcon } from 'lucide-react'
+import { ArrowLeft, Braces, Check, CloudOff, ExternalLink, Eye, EyeOff, GitBranch, KeyRound, MessageSquareText, Palette, Plug, Plus, RefreshCw, Sparkles, type LucideIcon } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { platform } from '../lib/platform'
 import { hasRelay } from '../lib/transport'
@@ -39,7 +39,7 @@ export function SettingsView() {
   const [adding, setAdding] = useState(false)
   const [github, setGithub] = useState(false)
   const linked = useLinked()
-  const { part, setPart } = useNav()
+  const { part, setPart, go } = useNav()
   const scroller = useRef<HTMLDivElement>(null)
   useEffect(() => void scroller.current?.scrollTo(0, 0), [part])
   const all = [...s.custom.map(customDef), ...PROVIDERS]
@@ -90,11 +90,15 @@ export function SettingsView() {
     ),
   }
   return (
-    <div className="page">
-      <header className="top"><h1>Settings</h1></header>
-      <div className="split">
-        {/* On phones there is no room for this, and everything is on one page. */}
-        <nav className="set-menu" aria-label="Settings">{PARTS.map(([id, label, Icon]) => <button key={id} aria-current={part === id ? 'page' : undefined} onClick={() => setPart(id)}><Icon size={18} /> {label}</button>)}</nav>
+    <div className="page split">
+      {/* Takes the place of the main menu. On phones there is no room for it, and everything is on one page. */}
+      <nav className="set-menu" aria-label="Settings">
+        <button className="home" onClick={() => go('chat')}><ArrowLeft size={18} /> Home</button>
+        <h2>Settings</h2>
+        {PARTS.map(([id, label, Icon]) => <button key={id} aria-current={part === id ? 'page' : undefined} onClick={() => setPart(id)}><Icon size={18} /> {label}</button>)}
+      </nav>
+      <div className="page">
+        <header className="top"><h1>Settings</h1></header>
         <div className="scroller" ref={scroller}><div className="settings">{PARTS.map(([id]) => <div key={id} data-on={part === id || undefined}>{parts[id]}</div>)}</div></div>
       </div>
       {open && <KeySheet p={open} onClose={() => setOpen(undefined)} />}

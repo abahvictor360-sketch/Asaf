@@ -81,7 +81,14 @@ const launch = async () => {
   page.setDefaultTimeout(10_000)
   return { app, page }
 }
-const go = (page, label) => page.locator('nav[aria-label="Main"]:visible').getByRole('button', { name: label, exact: true }).click()
+const go = async (page, label) => {
+  const home = page.locator('.set-menu .home')
+  if (await home.isVisible()) {
+    if (label === 'Settings') return
+    await home.click()
+  }
+  await page.locator('nav[aria-label="Main"]:visible').getByRole('button', { name: label, exact: true }).click()
+}
 
 const settings = async (page, part) => {
   await go(page, 'Settings')

@@ -144,11 +144,19 @@ async function session(name, options, run) {
   await mock(page, state)
   await page.goto(url)
   const shot = async (n) => SHOTS && page.screenshot({ path: `${SHOTS}/${name}-${n}.png` })
-  const go = (label) => page.locator('nav[aria-label="Main"]:visible').getByRole('button', { name: label, exact: true }).click()
+  /** On tablets and computers Settings hides the main menu, and Home brings it back. */
+  const go = async (label) => {
+    const home = page.locator('.set-menu .home')
+    if (await home.isVisible()) {
+      if (label === 'Settings') return
+      await home.click()
+    }
+    await page.locator('nav[aria-label="Main"]:visible').getByRole('button', { name: label, exact: true }).click()
+  }
   /** Tablets and computers show one part of Settings at a time. */
   const settings = async (part) => {
     await go('Settings')
-    await page.getByRole('heading', { name: 'Settings', level: 1 }).waitFor()
+    await page.locator('.settings').waitFor()
     const menu = page.locator('nav[aria-label="Settings"]').getByRole('button', { name: part, exact: true })
     if (await menu.isVisible()) await menu.click()
   }
@@ -449,7 +457,6 @@ const flows = [
     await page.getByRole('button', { name: 'GitHub', exact: true }).click()
     await page.getByText('No changes since the last commit').waitFor()
     await page.getByRole('button', { name: 'All apps' }).click()
-    await go('Settings')
     await connect('Anthropic', 'good')
     await page.getByText('Connected with the key').waitFor()
     await close()
