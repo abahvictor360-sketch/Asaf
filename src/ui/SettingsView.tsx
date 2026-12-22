@@ -6,6 +6,7 @@ import { keysEncrypted } from '../store/secrets'
 import { isConnected, useSettings } from '../store/settings'
 import { Sheet, Spinner } from './bits'
 import { GithubSheet, useLinked } from './github'
+import { ExtensionsSection } from './Extensions'
 import { SkillsSection } from './Skills'
 
 const WHERE = {
@@ -50,6 +51,7 @@ export function SettingsView() {
           <ul className="providers"><li><button onClick={() => setGithub(true)}><span><strong>GitHub account</strong><small>For private repositories and pushing changes</small></span>{linked ? <em><Check size={16} /> Linked</em> : <em className="add">Link</em>}</button></li></ul>
         </section>
         <SkillsSection />
+        <ExtensionsSection />
         <section>
           <h2>Your instructions</h2>
           <p>Included at the start of every new chat and app.</p>

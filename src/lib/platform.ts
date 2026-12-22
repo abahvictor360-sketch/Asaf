@@ -4,7 +4,7 @@ interface DesktopBridge {
   loadSecrets(): Promise<{ data: string | null; encrypted: boolean }>
   saveSecrets(json: string): Promise<{ encrypted: boolean }>
   ws(method: string, ...args: unknown[]): Promise<{ ok?: any; error?: string }>
-  onWs(fn: (e: { type: 'data' | 'exit'; key: string; data?: string }) => void): () => void
+  onWs(fn: (e: { type: 'data' | 'exit' | 'line' | 'noise'; key: string; data?: string }) => void): () => void
 }
 declare global {
   interface Window {

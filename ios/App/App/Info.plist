@@ -51,6 +51,14 @@
 	<array>
 		<string>armv7</string>
 	</array>
+	<key>NSCalendarsWriteOnlyAccessUsageDescription</key>
+	<string>Add events you ask Asaf to add.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Add events you ask Asaf to add.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>Add reminders you ask Asaf to add.</string>
+	<key>NSRemindersUsageDescription</key>
+	<string>Add reminders you ask Asaf to add.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Take a photo or video to attach to a chat or edit.</string>
 	<key>NSMicrophoneUsageDescription</key>

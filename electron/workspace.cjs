@@ -1,6 +1,6 @@
 // Folders, terminal and commands for the coding workspace. The page never sends absolute paths:
 // it names a folder the person picked, plus a path inside it, and both are checked here.
-const { app, dialog } = require('electron')
+const { app, BrowserWindow, dialog, Notification, powerSaveBlocker, shell } = require('electron')
 const { spawn, execFile } = require('node:child_process')
 const fs = require('node:fs/promises')
 const { readFileSync, writeFileSync, renameSync } = require('node:fs')
@@ -136,6 +136,21 @@ async function start(cwd, file, args, env, { timeout, background, key, shell, wi
 }
 
 const terminals = new Map()
+const extensions = new Map()
+let blocker
+/** Ask once, outside the page, before the app may do something new on this computer. */
+async function agree(key, message, detail) {
+  const file = path.join(app.getPath('userData'), 'allowed.json')
+  let yes = []
+  try {
+    yes = JSON.parse(readFileSync(file, 'utf8'))
+  } catch {}
+  if (yes.includes(key)) return
+  const win = BrowserWindow.getAllWindows()[0]
+  const r = await dialog.showMessageBox(win, { type: 'question', message, detail, buttons: ['Allow', 'Don’t allow'], defaultId: 1, cancelId: 1, noLink: true })
+  if (r.response !== 0) throw new Error('This was not allowed on this computer.')
+  writeFileSync(file, JSON.stringify([...yes, key]), { mode: 0o600 })
+}
 
 module.exports = (send) => ({
   async pick(title) {
@@ -144,6 +159,63 @@ module.exports = (send) => ({
     const dir = await fs.realpath(r.filePaths[0])
     if (tooBroad(dir)) throw new Error('Choose a folder inside this one. A whole drive or home folder is too broad for a project.')
     return register(dir)
+  },
+  /** The person's own folder, for tasks that are not about one project. */
+  async home() {
+    await agree('home', 'Let Asaf do tasks in your home folder?', `Asaf can then list and open files in ${os.homedir()}. It still asks before it runs a command, or changes or deletes a file. To limit a task to one folder, choose “Don’t allow” and pick a folder for it.`)
+    return { ...register(await fs.realpath(os.homedir())), name: 'Home' }
+  },
+  async open(url) {
+    if (typeof url !== 'string' || !/^(https?|mailto|tel|sms):/i.test(url)) throw new Error('This kind of link cannot be opened on a computer.')
+    await shell.openExternal(url)
+  },
+  /** Work is going on: stay awake, even when minimised. */
+  async working(on) {
+    if (on) blocker ??= powerSaveBlocker.start('prevent-app-suspension')
+    else if (blocker !== undefined) {
+      powerSaveBlocker.stop(blocker)
+      blocker = undefined
+    }
+  },
+  async notify(title, body) {
+    const win = BrowserWindow.getAllWindows()[0]
+    if (!win || win.isFocused() || !Notification.isSupported()) return
+    const n = new Notification({ title: String(title).slice(0, 100), body: String(body).slice(0, 300) })
+    n.on('click', () => {
+      if (win.isDestroyed()) return
+      if (win.isMinimized()) win.restore()
+      win.show()
+      win.focus()
+    })
+    n.show()
+  },
+  /** Start an extension: a program that talks in lines of JSON. */
+  async extStart(command, env) {
+    if (typeof command !== 'string' || !command.trim() || /[\r\n\0]/.test(command)) throw new Error('This command cannot be used.')
+    await agree(`ext:${command}`, 'Let this extension run on this computer?', `${command}\n\nIt is a program, and can do anything you can do on this computer. Allow it only if you trust who made it.`)
+    const key = crypto.randomUUID()
+    const child = spawn(command, { shell: true, cwd: os.homedir(), env: { ...(await shellEnv()), ...env }, detached: !WIN, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
+    extensions.set(key, child)
+    let rest = ''
+    child.stdout.setEncoding('utf8').on('data', (d) => {
+      const lines = (rest + d).split('\n')
+      rest = lines.pop()
+      for (const l of lines) if (l.trim()) send({ type: 'line', key, data: l })
+    })
+    child.stderr.setEncoding('utf8').on('data', (data) => send({ type: 'noise', key, data }))
+    child.stdin.on('error', () => {})
+    child.on('error', (e) => send({ type: 'noise', key, data: e.message }))
+    child.on('close', () => (extensions.delete(key), send({ type: 'exit', key })))
+    return key
+  },
+  async extSend(key, line) {
+    const c = extensions.get(key)
+    if (!c) throw new Error('The extension has stopped.')
+    c.stdin.write(line.replace(/\n/g, ' ') + '\n')
+  },
+  async extStop(key) {
+    const c = extensions.get(key)
+    if (c) killTree(c)
   },
   /** Make a new, empty folder inside one the person picked. */
   async child(id, name) {
@@ -246,8 +318,10 @@ module.exports = (send) => ({
     return dir
   },
 })
+module.exports.busy = () => blocker !== undefined
 module.exports.stopAll = () => {
   running.forEach(killTree)
+  extensions.forEach(killTree)
   terminals.forEach((t) => {
     try {
       t.kill()

@@ -7,6 +7,7 @@ import { keepData } from '../store/db'
 import { useMedia } from '../store/media'
 import { useEdits } from '../store/edits'
 import { useSkills } from '../skills/skills'
+import { useExtensions } from '../extensions/extensions'
 import { useProjects } from '../store/projects'
 import { useSettings } from '../store/settings'
 import { ChatView } from './ChatView'
@@ -36,7 +37,7 @@ export function App() {
     // Settings first: resuming a render needs the keys.
     void (async () => {
       await useSettings.getState().load()
-      await useSkills.getState().load()
+      await Promise.all([useSkills.getState().load(), useExtensions.getState().load()])
       await Promise.all([useEdits.getState().load(), useChats.getState().load(), useProjects.getState().load(), useMedia.getState().load()])
       keepData()
     })().catch((e) => setError(`Asaf could not open its storage on this device. ${e?.message ?? e}`))

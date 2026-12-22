@@ -18,26 +18,39 @@ export interface Skill {
   id: string
   name: string
   description: string
-  files: Files
+  /** Left out for skills that come with Asaf: those are read from `file` when used. */
+  files?: Files
+  file?: string
+  /** Not packed with Asaf; downloads from here when turned on. */
+  repo?: string
   source: string
   on: boolean
 }
-export type Found = Omit<Skill, 'id' | 'on' | 'files'> & { files?: Files; load(): Promise<Files> }
+export type Found = Pick<Skill, 'name' | 'description' | 'source' | 'files'> & { load(): Promise<Files> }
 
 interface Skills {
   list: Skill[]
   load(): Promise<void>
   install(found: Found[]): Promise<void>
-  toggle(id: string): void
+  toggle(id: string): Promise<void>
   remove(id: string): void
 }
+const PACK = `${import.meta.env.BASE_URL}skills/`
 
 export const useSkills = create<Skills>((set, get) => {
-  const save = async () => void (await (await db).put('kv', get().list, 'skills'))
+  const save = async () => {
+    const d = await db
+    await d.put('kv', get().list.filter((s) => s.files), 'skills')
+    await d.put('kv', Object.fromEntries(get().list.filter((s) => !s.files).map((s) => [s.name, s.on])), 'skills-on')
+  }
   return {
     list: [],
     async load() {
-      set({ list: ((await (await db).get('kv', 'skills')) as Skill[] | undefined) ?? [] })
+      const d = await db
+      const own = ((await d.get('kv', 'skills')) as Skill[] | undefined) ?? []
+      const on = ((await d.get('kv', 'skills-on')) as Record<string, boolean> | undefined) ?? {}
+      const packed = (await fetch(`${PACK}index.json`).then((r) => r.json()).catch(() => [])) as Omit<Skill, 'id'>[]
+      set({ list: [...own, ...packed.filter((p) => !own.some((o) => o.name === p.name)).map((p) => ({ ...p, id: p.name, on: on[p.name] ?? !!p.on }))] })
     },
     async install(found) {
       const fresh: Skill[] = []
@@ -45,16 +58,46 @@ export const useSkills = create<Skills>((set, get) => {
       set((s) => ({ list: [...fresh, ...s.list.filter((x) => !fresh.some((f) => f.name === x.name))] }))
       await save()
     },
-    toggle(id) {
+    async toggle(id) {
+      const x = get().list.find((s) => s.id === id)
+      if (x?.repo && !x.files) {
+        const found = (await skillsFromRepo(x.repo)).slice(0, 1).map((f) => ({ ...f, name: x.name }))
+        return get().install(found)
+      }
       set((s) => ({ list: s.list.map((x) => (x.id === id ? { ...x, on: !x.on } : x)) }))
-      void save()
+      await save()
     },
     remove(id) {
       set((s) => ({ list: s.list.filter((x) => x.id !== id) }))
-      void save()
+      void save().then(() => get().load())
     },
   }
 })
+
+const packs = new Map<string, Promise<Files>>()
+export function filesOf(s: Skill): Promise<Files> {
+  if (s.files) return Promise.resolve(s.files)
+  let p = packs.get(s.name)
+  if (!p) {
+    p = fetch(PACK + encodeURIComponent(s.file!)).then((r) => {
+      if (!r.ok) throw new Error(`The skill ${s.name} could not be opened. Check your internet connection.`)
+      return r.json()
+    })
+    packs.set(s.name, p)
+    p.catch(() => packs.delete(s.name))
+  }
+  return p
+}
+/** For the built-in terminal: files of the skills a command mentions as .asaf-skills/<name>/. */
+export async function skillFilesFor(command: string): Promise<Files> {
+  const out: Files = {}
+  for (const [, name] of command.matchAll(/\.asaf-skills\/([\w.-]+)/g)) {
+    const s = active().find((x) => folderFor(x.name) === name)
+    if (s) for (const [p, c] of Object.entries(await filesOf(s))) out[`.asaf-skills/${name}/${p}`] = c
+  }
+  return out
+}
+const folderFor = (name: string) => name.replace(/[^\w.-]/g, '_')
 
 const active = () => useSkills.getState().list.filter((s) => s.on)
 
@@ -77,15 +120,16 @@ export async function runSkillTool(call: ToolCall, where: string): Promise<Outco
   const { name, path } = call.args as { name: string; path?: string }
   const s = active().find((x) => x.name.toLowerCase() === name.trim().toLowerCase())
   if (!s) throw new Error(`No skill called ${name} is turned on. Installed: ${active().map((x) => x.name).join(', ') || 'none'}.`)
+  const files = await filesOf(s)
   if (call.name === 'read_skill_file') {
-    const c = s.files[path!.replace(/^\.?\//, '')]
-    if (c === undefined) throw new Error(`${path} is not in this skill. Files: ${Object.keys(s.files).join(', ')}`)
+    const c = files[path!.replace(/^\.?\//, '')]
+    if (c === undefined) throw new Error(`${path} is not in this skill. Files: ${Object.keys(files).join(', ')}`)
     return { output: c.startsWith('data:') ? '(binary file)' : c }
   }
   let dir = ''
-  if (platform === 'desktop' && where.includes('{dir}')) dir = await desk<string>('saveSkill', s.name, Object.fromEntries(Object.entries(s.files).map(([p, c]) => [p, encode(c)])))
-  const others = Object.keys(s.files).filter((p) => p !== 'SKILL.md')
-  return { output: [`<skill name="${s.name}">`, body(s.files['SKILL.md']), '</skill>', others.length ? `Other files in this skill (open with read_skill_file): ${others.join(', ')}` : '', where.replace('{dir}', dir)].filter(Boolean).join('\n\n') }
+  if (platform === 'desktop' && where.includes('{dir}')) dir = await desk<string>('saveSkill', s.name, Object.fromEntries(Object.entries(files).map(([p, c]) => [p, encode(c)])))
+  const others = Object.keys(files).filter((p) => p !== 'SKILL.md')
+  return { output: [`<skill name="${s.name}">`, body(files['SKILL.md']), '</skill>', others.length ? `Other files in this skill (open with read_skill_file): ${others.join(', ')}` : '', where.replace('{dir}', dir).replaceAll('{name}', folderFor(s.name))].filter(Boolean).join('\n\n') }
 }
 
 // ---- Reading SKILL.md

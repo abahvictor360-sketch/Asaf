@@ -18,6 +18,8 @@ function project(files: Files): Project & { now: Files } {
       p.now = Object.fromEntries(Object.entries({ ...p.now, ...c }).filter((e): e is [string, string] => e[1] !== null))
     },
     exec: async () => ({ output: '' }),
+    ask: () => {},
+    signal: new AbortController().signal,
     skillNote: '',
   }
   return p

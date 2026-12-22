@@ -1,3 +1,4 @@
+import { hidden, notifyAway, whenVisible, working } from '../lib/background'
 import { errorText, uid } from '../lib/util'
 import type { Attachment, ChatMessage, ModelInfo, ToolCall, ToolDef, ToolResult } from '../providers/types'
 import { sendable, streamTurn } from './turn'
@@ -24,10 +25,46 @@ export interface LoopHost {
   run(call: ToolCall): Promise<Outcome>
 }
 
+/** A question that must be answered before a tool goes on. */
+export interface Ask {
+  title: string
+  /** Exactly what will happen. */
+  command: string
+  why?: string
+  yes: string
+  /** Label of the button that stops these questions. Left out when each one must be asked. */
+  always?: string
+  answer(a: 'yes' | 'always' | 'no'): void
+}
+/** Show a question through `set` and wait for the answer. Stopping the work counts as no. */
+export const askFirst = (set: (a?: Ask) => void, q: Omit<Ask, 'answer'>, signal: AbortSignal) =>
+  new Promise<'yes' | 'always' | 'no'>((ok) => {
+    const answer = (a: 'yes' | 'always' | 'no') => {
+      signal.removeEventListener('abort', no)
+      set(undefined)
+      ok(a)
+    }
+    const no = () => answer('no')
+    if (signal.aborted) return ok('no')
+    signal.addEventListener('abort', no)
+    set({ ...q, answer })
+    notifyAway('Asaf has a question', q.title)
+  })
+
 /** Pauses here so a stuck model cannot spend without limit. The person can press Continue. */
 const MAX_STEPS = 60
 
 export async function runLoop(h: LoopHost): Promise<void> {
+  const done = working()
+  try {
+    await steps(h)
+  } finally {
+    done()
+  }
+}
+
+async function steps(h: LoopHost): Promise<void> {
+  let retries = 0
   for (let step = 0; step < MAX_STEPS; step++) {
     const before = h.messages()
     if (!before) return
@@ -36,11 +73,23 @@ export async function runLoop(h: LoopHost): Promise<void> {
     const messages = closeOpenCalls(before).filter(sendable)
     h.set((m) => [...m, msg])
     const update = (next: ChatMessage) => h.set((m) => m.map((x) => (x.id === msg.id ? next : x)))
-    const { msg: done, result } = await streamTurn(
+    let away = hidden()
+    const left = () => (away ||= hidden())
+    globalThis.document?.addEventListener('visibilitychange', left)
+    const { msg: done, result, dropped } = await streamTurn(
       { model: h.model, system: h.system, messages, tools: h.tools, signal: h.signal, onTool: (name, chars) => h.activity(chars > 400 ? `${h.doing(name)}… ${Math.round(chars / 100) / 10}k characters` : h.doing(name)) },
       msg,
       update,
     )
+    globalThis.document?.removeEventListener('visibilitychange', left)
+    if (dropped && away && retries++ < 5 && h.messages()) {
+      // The phone or browser paused the app in the middle. Carry on once it is open again.
+      h.set((m) => m.filter((x) => x.id !== msg.id))
+      await whenVisible(h.signal).catch(() => {})
+      if (h.signal.aborted) return
+      step--
+      continue
+    }
     if (!result?.toolCalls.length) return
 
     const results: ToolResult[] = []

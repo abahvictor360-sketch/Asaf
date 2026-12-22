@@ -1,4 +1,5 @@
 import { errorText } from '../lib/util'
+import { skillFilesFor } from '../skills/skills'
 import type { Files } from '../store/projects'
 import { decode, encode } from './files'
 import type { Git } from './git'
@@ -24,10 +25,19 @@ const state = new WeakMap<ShellHost, { cwd: string; dirs: Set<string> }>()
 
 export const promptFor = (host: ShellHost) => (state.get(host)?.cwd ?? HOME).replace(HOME, '~')
 
-export async function runShell(host: ShellHost, command: string, signal?: AbortSignal): Promise<{ output: string; code: number }> {
+export async function runShell(real: ShellHost, command: string, signal?: AbortSignal): Promise<{ output: string; code: number }> {
   const { Bash, InMemoryFs, defineCommand } = await import('just-bash/browser')
-  const me = state.get(host) ?? { cwd: HOME, dirs: new Set<string>() }
-  state.set(host, me)
+  const me = state.get(real) ?? { cwd: HOME, dirs: new Set<string>() }
+  state.set(real, me)
+  // Skills a command uses appear in the project while it runs, and are never saved there.
+  const skills = await skillFilesFor(command)
+  const host: ShellHost = !Object.keys(skills).length
+    ? real
+    : {
+        ...real,
+        files: () => ({ ...skills, ...real.files() }),
+        apply: (changes, folders) => real.apply(Object.fromEntries(Object.entries(changes).filter(([p]) => !p.startsWith('.asaf-skills/'))), folders.filter((d) => !d.startsWith('.asaf-skills'))),
+      }
   const fs = new InMemoryFs()
   await fs.mkdir(HOME, { recursive: true })
 

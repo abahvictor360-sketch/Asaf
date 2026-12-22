@@ -1,3 +1,4 @@
+import type { Ask } from '../agent/loop'
 import DOMPurify from 'dompurify'
 import hljs from 'highlight.js/lib/common'
 import { ArrowUp, Check, ChevronDown, FileText, Film, KeyRound, Paperclip, Search, Square, X } from 'lucide-react'
@@ -5,7 +6,7 @@ import { Marked } from 'marked'
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { toAttachment } from '../lib/files'
 import { errorText } from '../lib/util'
-import type { Attachment, ChatMessage, ModelInfo } from '../providers/types'
+import type { Attachment, ChatMessage, ModelInfo, ToolResult } from '../providers/types'
 import { chatModels, findProvider, useSettings, type ModelRef } from '../store/settings'
 import { useNav } from './nav'
 
@@ -280,4 +281,27 @@ export function useStickToEnd(dep: unknown, reset: unknown) {
     stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
   }
   return { ref, onScroll }
+}
+
+export function Asking({ a }: { a: Ask }) {
+  return (
+    <div className="asking" role="alertdialog" aria-label={a.title}>
+      <p><strong>{a.title}</strong>{a.why && ` ${a.why}`}</p>
+      <pre>{a.command}</pre>
+      <div className="row">
+        <button className="primary" onClick={() => a.answer('yes')}>{a.yes}</button>
+        {a.always && <button className="secondary" onClick={() => a.answer('always')}>{a.always}</button>}
+        <button className="text" onClick={() => a.answer('no')}>{a.yes === 'Run once' ? 'Don’t run' : 'Don’t allow'}</button>
+      </div>
+    </div>
+  )
+}
+
+export function Ran({ command, result }: { command: string; result?: ToolResult }) {
+  return (
+    <details className="ran" data-bad={result?.isError || undefined}>
+      <summary><code>{command}</code></summary>
+      <pre>{result ? result.output || '(no output)' : 'Running…'}</pre>
+    </details>
+  )
 }

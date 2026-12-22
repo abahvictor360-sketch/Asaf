@@ -2,9 +2,10 @@
 // Playwright is not a dependency of the app: `npm i -D playwright` if you do not have it.
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { preview } from 'vite'
 import { gitHost } from './githost.mjs'
+import { answer } from './mcp.mjs'
 
 const { chromium } = createRequire(import.meta.url)('playwright')
 const SHOTS = process.env.SHOTS
@@ -35,7 +36,18 @@ async function mock(page, state) {
       if (u.pathname === '/user/repos') return json(route, [{ full_name: 'me/site', private: true, description: 'My site' }])
       return json(route, { message: 'Not Found' }, 404)
     }
+    if (u.host === 'birds.example') {
+      if (req.headers()['x-bird'] !== 'seed') return json(route, { error: 'no' }, 401)
+      if (req.method() !== 'POST') return route.fulfill({ status: 405, headers: cors })
+      const a = answer(req.postDataJSON())
+      return a ? json(route, a) : route.fulfill({ status: 202, headers: cors })
+    }
     if (u.host === 'raw.githubusercontent.com') return route.fulfill({ headers: cors, body: SKILLS[decodeURIComponent(u.pathname.split('/').slice(4).join('/'))] })
+    // PYTHON=<folder of the pyodide package> also tests scripts with the real engine.
+    if (u.host === 'cdn.jsdelivr.net' && process.env.PYTHON) {
+      const file = u.pathname.split('/').at(-1)
+      return route.fulfill({ headers: { ...cors, 'content-type': file.endsWith('js') ? 'text/javascript' : file.endsWith('.wasm') ? 'application/wasm' : 'application/octet-stream' }, body: readFileSync(`${process.env.PYTHON}/${file}`) })
+    }
     if (u.host === 'esm.sh') {
       const js = u.pathname.includes('jsx-runtime') ? 'export const jsx=(t,p)=>({t,p}),jsxs=jsx,Fragment=0' : u.pathname.includes('react-dom') ? `const mk=(v)=>v==null||v===false?document.createTextNode(''):typeof v!=='object'?document.createTextNode(v):Array.isArray(v)?(()=>{const f=document.createDocumentFragment();v.forEach(x=>f.append(mk(x)));return f})():typeof v.t==='function'?mk(v.t(v.p)):(()=>{const e=document.createElement(v.t);for(const[k,x]of Object.entries(v.p))if(k==='onClick')e.onclick=x;else if(k==='className')e.className=x;else if(k!=='children')e.setAttribute(k,x);e.append(mk(v.p.children));return e})();export const createRoot=(r)=>({render:(v)=>r.replaceChildren(mk(v))})` : 'export const useState=(x)=>[x,()=>{}];export default {}'
       return route.fulfill({ headers: { ...cors, 'content-type': 'text/javascript' }, body: js })
@@ -45,7 +57,9 @@ async function mock(page, state) {
       if (u.pathname === '/v1/models') return json(route, { data: [{ type: 'model', id: 'claude-opus-5-6', display_name: 'Claude Opus 5.6', created_at: '2026-01-01T00:00:00Z', max_tokens: 128000 }, { type: 'model', id: 'claude-haiku-4-5', display_name: 'Claude Haiku 4.5', created_at: '2025-01-01T00:00:00Z', max_tokens: 64000 }], has_more: false })
       const body = req.postDataJSON()
       state.anthropic.push(body)
-      const blocks = state.script.shift()
+      let blocks = state.script.shift()
+      if (typeof blocks === 'function') blocks = await blocks()
+      if (blocks === 'drop') return route.abort()
       if (!blocks) return json(route, { type: 'error', error: { type: 'api_error', message: 'nothing scripted' } }, 400)
       const tool = blocks.some((b) => b.type === 'tool_use')
       return events(route, [
@@ -326,13 +340,13 @@ const flows = [
     await page.getByText('What should we build?').waitFor()
     assert.equal(await disk('notes.md'), '# From elsewhere')
   }),
-  session('github-tablet', { viewport: { width: 1180, height: 820 }, hasTouch: true }, async ({ page, state, shot, go, close }) => {
+  session('github-tablet', { viewport: { width: 1180, height: 820 }, hasTouch: true }, async ({ page, state, shot, go, connect, close }) => {
     await go('Settings')
     await page.getByRole('button', { name: /GitHub account/ }).click()
-    await page.getByLabel('Token').fill('nope')
+    await page.getByRole('textbox', { name: 'Token' }).fill('nope')
     await page.getByRole('button', { name: 'Link GitHub' }).click()
     await page.getByText(/did not accept the token/).waitFor()
-    await page.getByLabel('Token').fill('ghp_good')
+    await page.getByRole('textbox', { name: 'Token' }).fill('ghp_good')
     await page.getByRole('button', { name: 'Link GitHub' }).click()
     await page.getByText('Linked as me').waitFor()
     await shot('linked')
@@ -372,6 +386,21 @@ const flows = [
     await page.getByRole('button', { name: 'GitHub', exact: true }).click()
     await page.getByText('No changes since the last commit').waitFor()
     await page.getByRole('button', { name: 'All apps' }).click()
+    await go('Settings')
+    await connect('Anthropic', 'good')
+    await page.getByText('Connected with the key').waitFor()
+    await close()
+    await go('Build')
+    state.script.push([use('w1', 'write_file', { path: 'index.html', content: '<h1>Brand new</h1>' })], said('Made it.'))
+    await page.getByPlaceholder('I want an app that…').fill('Say hello')
+    await page.getByRole('button', { name: 'Send' }).click()
+    await page.getByText('Made it.').waitFor()
+    await page.getByRole('button', { name: 'GitHub', exact: true }).click()
+    await page.getByLabel('Repository name').fill('fresh')
+    await page.getByRole('button', { name: 'Save to GitHub' }).click()
+    await page.getByRole('link', { name: 'me/fresh' }).waitFor()
+    assert.deepEqual([state.created[0].name, state.created[0].private], ['fresh', true])
+    assert.match(host.log('me/fresh'), /\|7\+me@users/)
   }),
   session('skills', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }, async ({ page, state, shot, go, connect, close }) => {
     await connect('Anthropic', 'good')
@@ -383,7 +412,7 @@ const flows = [
     await page.locator('.sheet').getByText('haiku', { exact: true }).click()
     await shot('found')
     await page.getByRole('button', { name: 'Install 1' }).click()
-    await page.locator('.settings > section > .skills').getByText('haiku', { exact: true }).waitFor()
+    await page.locator('.packs details[open] .skills').getByText('haiku', { exact: true }).waitFor()
     await shot('installed')
     await go('Chat')
     state.script.push([use('s1', 'use_skill', { name: 'haiku' })], [use('s2', 'read_skill_file', { name: 'haiku', path: 'rules.md' })], said('Waves fold into foam'))
@@ -393,6 +422,116 @@ const flows = [
     assert.match(state.anthropic[0].system.map?.((b) => b.text).join('') ?? state.anthropic[0].system, /- haiku: Write a haiku/)
     assert.match(results(state.anthropic[1])[0], /Use 5-7-5[\s\S]*rules\.md/)
     assert.equal(results(state.anthropic[2])[0], 'No rhymes.')
+    // Skills that come with the app: found, turned on, and read when used.
+    await go('Settings')
+    await page.getByText('ui-ux-pro-max', { exact: true }).first().waitFor()
+    await page.getByLabel('Find a skill').fill('scroll-world')
+    await page.locator('.skills').getByRole('checkbox').check()
+    await page.getByLabel('Find a skill').fill('')
+    await page.locator('.packs').scrollIntoViewIfNeeded()
+    await shot('packed')
+    await go('Chat')
+    await page.getByRole('button', { name: 'New chat', exact: true }).click()
+    state.script.push([use('s3', 'read_skill_file', { name: 'scroll-world', path: 'references/prompts.md' })], said('Read it.'))
+    await page.getByLabel('Ask anything').fill('Make a world')
+    await page.getByRole('button', { name: 'Send' }).click()
+    await page.getByText('Read it.').waitFor()
+    assert.ok(results(state.anthropic.at(-1))[0].length > 500)
+    // A skill's Python runs in the built-in terminal without being added to the project.
+    if (process.env.PYTHON) {
+      await go('Build')
+      state.script.push([use('p1', 'run_command', { command: 'python .asaf-skills/ui-ux-pro-max/scripts/search.py "phone app" --domain color' })], said('Searched.'))
+      await page.getByLabel('I want an app that…').fill('Pick colours')
+      await page.getByRole('button', { name: 'Send' }).click()
+      await page.getByText('Searched.').waitFor({ timeout: 60_000 })
+      assert.match(results(state.anthropic.at(-1))[0], /UI Pro Max Search Results[\s\S]*Primary/)
+      await page.getByRole('button', { name: 'Code', exact: true }).click()
+      assert.equal(await page.getByText('.asaf-skills', { exact: true }).count(), 0)
+    }
+  }),
+  session('tasks', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }, async ({ page, state, shot, go, connect, close }) => {
+    await page.evaluate(async () => {
+      const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('papers', { create: true })
+      for (const [n, t] of [['bill.txt', 'Pay 40'], ['old.txt', 'x'], ['.env', 'K=1']]) {
+        const w = await (await dir.getFileHandle(n, { create: true })).createWritable()
+        await w.write(t)
+        await w.close()
+      }
+      window.showDirectoryPicker = async () => dir
+      window.opened = []
+      window.open = (u) => (window.opened.push(u), {})
+    })
+    const names = () => page.evaluate(async () => {
+      const out = []
+      for await (const n of (await (await navigator.storage.getDirectory()).getDirectoryHandle('papers')).keys()) out.push(n)
+      return out.sort().join()
+    })
+    await connect('Anthropic', 'good')
+    await page.getByText('Connected with the key').waitFor()
+    await close()
+    // An extension that needs a key.
+    await page.getByRole('button', { name: 'Add extension' }).click()
+    await page.getByRole('textbox', { name: 'Name' }).fill('Birds')
+    await page.getByRole('textbox', { name: 'Address' }).fill('https://birds.example/mcp')
+    await page.getByLabel(/^Key/).fill('wrong')
+    await page.getByLabel('Header the key goes in').fill('x-bird')
+    await page.getByRole('button', { name: 'Connect' }).click()
+    await page.getByText('This extension needs a valid key.').waitFor()
+    await shot('extension')
+    await page.getByLabel(/^Key/).fill('seed')
+    await page.getByRole('button', { name: 'Connect' }).click()
+    await page.getByText('2 tools: look_up, change.it').waitFor()
+    await go('Chat')
+    await page.getByRole('button', { name: 'Task', exact: true }).click()
+    await page.getByRole('button', { name: 'Choose a folder' }).click()
+    await page.getByText('papers').waitFor()
+    await shot('start')
+    state.script.push(
+      [use('a', 'list_folder', {}), use('b', 'read_file', { path: 'bill.txt' }), use('c', 'read_file', { path: '.env' }), use('d', 'x_Birds_look_up', { q: 'owl' })],
+      [{ type: 'text', text: 'Tidying up.' }, use('e', 'move_file', { from: 'bill.txt', to: 'bills/may.txt' }), use('f', 'delete_file', { path: 'old.txt' }), use('g', 'x_Birds_change_it', { to: 'red' })],
+      [use('h', 'compose_message', { app: 'whatsapp', to: '+1 555 0100', text: 'Hi & bye' })],
+      said('All sorted.'),
+    )
+    await page.getByLabel('Say what to do').fill('Sort my papers')
+    await page.getByRole('button', { name: 'Send' }).click()
+    const asked = page.getByRole('alertdialog')
+    await asked.getByText('Move this file?').waitFor()
+    await shot('ask')
+    await asked.getByRole('button', { name: 'Allow everything in this task' }).click()
+    // Deleting asks even so.
+    await asked.getByText('Delete this file?').waitFor()
+    assert.equal(await asked.getByRole('button', { name: 'Allow everything' }).count(), 0)
+    await asked.getByRole('button', { name: 'Don’t allow' }).click()
+    await asked.getByText('Let Birds do this?').waitFor()
+    await asked.getByRole('button', { name: 'Allow once' }).click()
+    await page.getByText('All sorted.').waitFor()
+    await shot('done')
+    assert.equal(await names(), '.env,bills,old.txt')
+    assert.deepEqual(await page.evaluate(() => window.opened), ['https://wa.me/15550100?text=Hi%20%26%20bye'])
+    const sent = state.anthropic[0]
+    assert.ok(sent.tools.every((t) => !/set_alarm|run_command/.test(t.name)), 'only what this device can do')
+    assert.match(JSON.stringify(sent.system), /Ask me about birds/)
+    const first = results(state.anthropic[1])
+    assert.match(first[0], /bill\.txt \(1 kB/)
+    assert.equal(first[1], 'Pay 40')
+    assert.match(first[2], /may hold passwords/)
+    assert.equal(first[3], 'look_up got {"q":"owl"}')
+    const second = results(state.anthropic[2])
+    assert.match(second[1], /said no/)
+    assert.equal(second[2], 'change.it got {"to":"red"}')
+    // The connection drops while the app is hidden: it waits, then carries on by itself.
+    await page.getByRole('button', { name: 'New chat', exact: true }).click()
+    const hide = (v) => page.evaluate((v) => (Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => v }), document.dispatchEvent(new Event('visibilitychange'))), v)
+    state.script.push(async () => (await hide('hidden'), 'drop'), 'drop', 'drop', said('Back again.'))
+    const before = state.anthropic.length
+    await page.getByLabel('Say what to do').fill('Say hi')
+    await page.getByRole('button', { name: 'Send' }).click()
+    // The service's own library tries three times before it gives up.
+    await page.waitForTimeout(5000)
+    assert.equal(state.anthropic.length, before + 3)
+    assert.equal(await page.getByText(/Could not reach|Connection error/).count(), 0)
+    await hide('visible')
+    await page.getByText('Back again.').waitFor()
   }),
   session('video', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }, async ({ page, state, shot, go, connect, close }) => {
     await connect('Anthropic', 'good')

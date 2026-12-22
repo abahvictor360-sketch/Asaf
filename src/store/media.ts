@@ -1,3 +1,4 @@
+import { working } from '../lib/background'
 import { create } from 'zustand'
 import { errorText, isAbort, sleep, uid } from '../lib/util'
 import { HttpError, send } from '../lib/transport'
@@ -98,6 +99,7 @@ export const useMedia = create<MediaState>((set, get) => {
   }
   const guard = async (id: string, work: (signal: AbortSignal) => Promise<unknown>) => {
     const abort = new AbortController()
+    const done = working()
     aborts.set(id, abort)
     try {
       await work(abort.signal)
@@ -106,6 +108,7 @@ export const useMedia = create<MediaState>((set, get) => {
       else await patchJob(id, { status: 'failed', error: errorText(e) })
     } finally {
       aborts.delete(id)
+      done()
     }
   }
   return {

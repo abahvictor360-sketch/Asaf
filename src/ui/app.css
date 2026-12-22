@@ -368,3 +368,15 @@ input[type='checkbox'] { width: 20px; height: 20px; accent-color: var(--accent);
   .work[data-pane='chat'] .work-right, .work:not([data-pane='chat']) .work-chat { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .side, .scrim { transition: none !important; } }
+
+.hello .seg { margin-bottom: 22px; } .hello .ideas { margin-top: 18px; }
+.where { display: flex; align-items: center; margin-top: 16px; min-height: 44px; }
+.where > span { display: flex; align-items: center; gap: 8px; font-weight: 600; overflow-wrap: anywhere; } .where svg { flex: none; }
+.packs { margin: 14px 0 16px; border-top: 1px solid var(--line); }
+.packs summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 0 4px; font-weight: 600; cursor: pointer; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.packs summary::-webkit-details-marker { display: none; }
+.packs em { font-style: normal; font-weight: 500; color: var(--dim); }
+.packs .skills { border-top: 0; margin: 0 0 0 4px; } .packs .quiet { padding: 10px 4px; }
+.settings input[type='search'] { margin-bottom: 4px; }
+.keyform h3 { font-size: 17px; margin-top: 8px; }
+.starts button > span { flex: 1; }

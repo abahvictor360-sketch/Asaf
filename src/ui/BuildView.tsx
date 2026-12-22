@@ -6,11 +6,11 @@ import { decode, pool } from '../workspace/files'
 import { safeName, saveFile, zipProject } from '../lib/files'
 import { isNative } from '../lib/platform'
 import { errorText } from '../lib/util'
-import type { Attachment, ChatMessage } from '../providers/types'
+import type { Attachment } from '../providers/types'
 import { useProjects, type Files, type Project } from '../store/projects'
 import { resolveChat, useSettings } from '../store/settings'
 import { MenuButton } from './App'
-import { Composer, ConnectFirst, Message, ModelPicker, Sheet, Spinner, useStickToEnd } from './bits'
+import { Composer, ConnectFirst, Message, Asking, ModelPicker, Ran, Sheet, Spinner, useStickToEnd } from './bits'
 import { CloneSheet } from './github'
 import { Preview } from './Preview'
 
@@ -223,29 +223,6 @@ function Workspace({ p }: { p: Project }) {
       </section>
       {moving && <ExportSheet p={p} busy={busy} onClose={() => setMoving(false)} />}
     </div>
-  )
-}
-
-function Asking({ a }: { a: NonNullable<ReturnType<typeof useProjects.getState>['live'][string]['asking']> }) {
-  return (
-    <div className="asking" role="alertdialog" aria-label="Run this command?">
-      <p><strong>Run this command?</strong>{a.why && ` ${a.why}`}</p>
-      <pre>{a.command}</pre>
-      <div className="row">
-        <button className="primary" onClick={() => a.answer('yes')}>Run once</button>
-        {!a.publishes && <button className="secondary" onClick={() => a.answer('always')}>Always run here</button>}
-        <button className="text" onClick={() => a.answer('no')}>Don’t run</button>
-      </div>
-    </div>
-  )
-}
-
-function Ran({ command, result }: { command: string; result?: NonNullable<ChatMessage['toolResults']>[number] }) {
-  return (
-    <details className="ran" data-bad={result?.isError || undefined}>
-      <summary><code>{command}</code></summary>
-      <pre>{result ? result.output || '(no output)' : 'Running…'}</pre>
-    </details>
   )
 }
 

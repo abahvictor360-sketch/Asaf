@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { git } from './githost.mjs'
 
@@ -73,8 +73,8 @@ let { app, page } = await launch()
 try {
   await go(page, 'Settings')
   await page.getByRole('button', { name: /another service/i }).click()
-  await page.getByLabel('Name').fill('Local')
-  await page.getByLabel('Address').fill(`http://127.0.0.1:${api.address().port}/v1`)
+  await page.getByRole('textbox', { name: 'Name' }).fill('Local')
+  await page.getByRole('textbox', { name: 'Address' }).fill(`http://127.0.0.1:${api.address().port}/v1`)
   await page.getByLabel(/API key/).last().fill('SECRET-KEY')
   await page.getByRole('button', { name: 'Check and save' }).click()
   await page.getByText('1 model').waitFor()
@@ -153,6 +153,35 @@ try {
   await page.getByText('Pushed to GitHub.').waitFor()
   assert.equal(git(bare, 'log', '-1', '--format=%s', 'main'), 'Add files')
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/desktop-git.png` })
+  // A task on the computer itself, using an extension that runs here.
+  const mcp = `"${process.execPath}" "${join(import.meta.dirname, 'mcp.mjs')}"`
+  await app.evaluate(({ dialog }) => {
+    globalThis.boxes = []
+    dialog.showMessageBox = async (_w, o) => (globalThis.boxes.push(o.message), { response: 0 })
+  })
+  await go(page, 'Settings')
+  await page.getByRole('button', { name: 'Add extension' }).click()
+  await page.getByRole('button', { name: 'On this computer', exact: true }).click()
+  await page.getByRole('textbox', { name: 'Name' }).fill('Local birds')
+  await page.getByRole('textbox', { name: 'Command' }).fill(mcp)
+  await page.getByLabel(/^Key/).fill(' tweet')
+  await page.getByLabel('Variable the key goes in').fill('BIRD')
+  await page.getByRole('button', { name: 'Connect' }).click()
+  await page.getByText('2 tools: look_up, change.it').waitFor({ timeout: 20_000 })
+  await go(page, 'Chat')
+  await page.locator('main').getByRole('button', { name: 'New chat', exact: true }).click()
+  await page.getByRole('button', { name: 'Task', exact: true }).click()
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/desktop-task.png` })
+  script.push([['x_Local_birds_look_up', { q: 'owl' }], ['run_command', { command: WIN ? 'cd' : 'pwd', why: 'Shows the folder.' }]], 'Task done.')
+  await page.getByLabel('Say what to do').fill('Where am I?')
+  await page.keyboard.press('Enter')
+  await asked.getByRole('button', { name: 'Allow once' }).click()
+  await page.getByText('Task done.').waitFor()
+  const did = seen.at(-1).body.messages.filter((m) => m.role === 'tool').map((m) => m.content)
+  assert.equal(did[0], 'look_up got {"q":"owl"}tweet')
+  assert.equal(did[1].split(/\r?\n/)[0].toLowerCase(), realpathSync.native(homedir()).toLowerCase())
+  assert.deepEqual(await app.evaluate(() => globalThis.boxes), ['Let this extension run on this computer?', 'Let Asaf do tasks in your home folder?'])
+  await wait(1800)
   await app.close()
   await wait(300)
 

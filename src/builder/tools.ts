@@ -1,4 +1,5 @@
-import { defineTool, num, type Outcome } from '../agent/loop'
+import { defineTool, num, type Ask, type Outcome } from '../agent/loop'
+import { extDoing, isExtTool, runExtTool } from '../extensions/extensions'
 import type { ToolCall } from '../providers/types'
 import { isSkillTool, runSkillTool, skillDoing } from '../skills/skills'
 import type { Files } from '../store/projects'
@@ -63,7 +64,10 @@ export interface Project {
   /** Saves changes, waiting until they are stored. null deletes. */
   apply(changes: Record<string, string | null>): Promise<void>
   exec(command: string, o: { why?: string; background?: boolean; timeout?: number }): Promise<Outcome>
-  /** For run_skill: how scripts can be used here. */
+  /** Show a question to the person. */
+  ask(a?: Ask): void
+  signal: AbortSignal
+  /** For use_skill: how scripts can be used here. */
   skillNote: string
 }
 
@@ -79,15 +83,16 @@ export function cleanPath(raw: string): string {
   return parts.join('/')
 }
 
-const SECRET = /(^|\/)(\.env(\.(?!example$|sample$|template$)[^/]*)?|id_(rsa|ed25519|ecdsa)|[^/]*\.(pem|p12|pfx|keystore|jks))$/i
+export const SECRET = /(^|\/)(\.env(\.(?!example$|sample$|template$)[^/]*)?|id_(rsa|ed25519|ecdsa)|[^/]*\.(pem|p12|pfx|keystore|jks))$/i
 const PAGE = 60_000
 
 const DOING: Record<string, string> = { write_file: 'Writing', edit_file: 'Editing', read_file: 'Reading', delete_file: 'Deleting', move_file: 'Moving', list_files: 'Looking through files', search_files: 'Searching', check_preview: 'Testing the app', run_command: 'Running' }
 export const doing = (name: string, args?: Record<string, unknown>) =>
-  isSkillTool(name) ? skillDoing(name, args) : `${DOING[name] ?? 'Working'}${[args?.path, args?.from, args?.text, args?.command].filter((x) => typeof x === 'string').map((x) => ` ${(x as string).slice(0, 80)}`)[0] ?? ''}`
+  isSkillTool(name) ? skillDoing(name, args) : isExtTool(name) ? extDoing(name) : `${DOING[name] ?? 'Working'}${[args?.path, args?.from, args?.text, args?.command].filter((x) => typeof x === 'string').map((x) => ` ${(x as string).slice(0, 80)}`)[0] ?? ''}`
 
 export async function runTool(call: ToolCall, p: Project): Promise<Outcome> {
   if (isSkillTool(call.name)) return runSkillTool(call, p.skillNote)
+  if (isExtTool(call.name)) return runExtTool(call, p.ask, p.signal)
   const a = call.args as Record<string, any>
   const files = p.files()
   const read = (path: string): string => {

@@ -1,5 +1,6 @@
 import { create } from 'zustand'
-import { runLoop, type Outcome } from '../agent/loop'
+import { askFirst, runLoop, type Ask, type Outcome } from '../agent/loop'
+import { extPrompt, extTools } from '../extensions/extensions'
 import { builderSystem, doing, runTool, TOOLS, type Place } from '../builder/tools'
 import { desk, platform } from '../lib/platform'
 import { errorText, uid } from '../lib/util'
@@ -41,7 +42,7 @@ export interface Live {
   skipped: Record<string, number>
   partial: boolean
   /** A command waiting for the person's yes or no. */
-  asking?: { command: string; why?: string; publishes: boolean; answer(a: 'yes' | 'always' | 'no'): void }
+  asking?: Ask
   /** Address of a development server that is running. */
   server?: string
 }
@@ -188,18 +189,11 @@ export const useProjects = create<Projects>((set, get) => {
       setLive(id, e instanceof NeedsPermission ? { state: 'locked' } : { state: 'lost', error: errorText(e) })
     }
   }
-  const allowed = (id: string, command: string, why: string | undefined, publishes: boolean, signal: AbortSignal) =>
-    new Promise<boolean>((ok) => {
-      const answer = (a: 'yes' | 'always' | 'no') => {
-        signal.removeEventListener('abort', no)
-        setLive(id, { asking: undefined })
-        if (a === 'always') patch(id, () => ({ autoRun: true }))
-        ok(a !== 'no')
-      }
-      const no = () => answer('no')
-      signal.addEventListener('abort', no)
-      setLive(id, { asking: { command, why, publishes, answer } })
-    })
+  const allowed = async (id: string, command: string, why: string | undefined, publishes: boolean, signal: AbortSignal) => {
+    const a = await askFirst((asking) => setLive(id, { asking }), { title: 'Run this command?', command, why, yes: 'Run once', ...(publishes ? {} : { always: 'Always run here' }) }, signal)
+    if (a === 'always') patch(id, () => ({ autoRun: true }))
+    return a !== 'no'
+  }
   const onComputer = (p: Project) => platform === 'desktop' && p.folder?.kind === 'desktop'
 
   const exec = async (id: string, command: string, o: { why?: string; background?: boolean; timeout?: number }, signal: AbortSignal): Promise<Outcome> => {
@@ -298,8 +292,10 @@ export const useProjects = create<Projects>((set, get) => {
               remember(id, find(id)?.files ?? {}, changes)
               await apply(id, changes)
             },
+            ask: (asking) => setLive(id, { asking }),
+            signal: abort.signal,
             exec: (command, o) => exec(id, command, o, abort.signal),
-            skillNote: onComputer(p) ? 'The skill’s files, including any scripts, are in this folder: {dir}. Run scripts from there with run_command.' : 'To run one of the skill’s scripts here, copy it into the project with write_file, run it with run_command, then delete the copy. Only Python and browser-style JavaScript can run.',
+            skillNote: onComputer(p) ? 'The skill’s files, including any scripts, are in this folder: {dir}. Run scripts from there with run_command.' : 'While run_command works, the skill’s files are in the project at .asaf-skills/{name}/ and disappear afterwards. Run its scripts from the project folder, for example: python .asaf-skills/{name}/scripts/example.py. Only Python and browser-style JavaScript can run.',
           }),
       })
     } catch (e) {
@@ -320,7 +316,7 @@ export const useProjects = create<Projects>((set, get) => {
       place = { kind: 'computer', os: i.platform, shell: i.shell, path: i.path }
     }
     const extra = useSettings.getState().instructions
-    return { system: [builderSystem(place, opened), extra && `The user's standing instructions:\n${extra}`, skillPrompt()].filter(Boolean).join('\n\n'), tools: [...TOOLS, ...skillTools()] }
+    return { system: [builderSystem(place, opened), extra && `The user's standing instructions:\n${extra}`, skillPrompt(), extPrompt()].filter(Boolean).join('\n\n'), tools: [...TOOLS, ...skillTools(), ...extTools()] }
   }
 
   return {

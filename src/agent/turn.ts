@@ -1,3 +1,4 @@
+import { HttpError } from '../lib/transport'
 import { errorText, isAbort } from '../lib/util'
 import { runChat } from '../providers'
 import type { ChatMessage, ChatRequest, ChatResult } from '../providers/types'
@@ -16,7 +17,7 @@ export async function streamTurn(
   req: Omit<ChatRequest, 'onText' | 'onReasoning' | 'onTool'> & Partial<Pick<ChatRequest, 'onTool'>>,
   msg: ChatMessage,
   update: (m: ChatMessage) => void,
-): Promise<{ msg: ChatMessage; result?: ChatResult }> {
+): Promise<{ msg: ChatMessage; result?: ChatResult; /** The connection was lost, rather than refused. */ dropped?: boolean }> {
   const def = findProvider(req.model.provider)
   let frame = 0
   const paint = () => {
@@ -43,6 +44,6 @@ export async function streamTurn(
     cancelAnimationFrame(frame)
     msg = { ...msg, error: isAbort(e) || req.signal.aborted ? 'Stopped.' : errorText(e) }
     update(msg)
-    return { msg }
+    return { msg, dropped: !!def && !isAbort(e) && !req.signal.aborted && !(e instanceof HttpError) }
   }
 }

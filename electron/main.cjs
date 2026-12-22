@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, ipcMain, net, protocol, safeStorage, shell } = require('electron')
+const { app, BrowserWindow, dialog, Menu, ipcMain, net, protocol, safeStorage, shell } = require('electron')
 const fs = require('node:fs')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
@@ -76,7 +76,7 @@ function open() {
     minHeight: 560,
     backgroundColor: '#171615',
     icon: path.join(DIST, 'icon-512.png'),
-    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: true },
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: true, backgroundThrottling: false },
   })
   const external = (url) => {
     if (/^https?:/.test(url)) shell.openExternal(url)
@@ -92,6 +92,14 @@ function open() {
     }
   })
   win.webContents.session.setPermissionRequestHandler((wc, permission, done, details) => done(['clipboard-sanitized-write', 'fullscreen'].includes(permission) || (permission === 'media' && details.requestingUrl?.startsWith(ORIGIN))))
+  win.on('close', (e) => {
+    if (!workspace.busy()) return
+    const choice = dialog.showMessageBoxSync(win, { type: 'question', message: 'Asaf is still working', detail: 'Minimise it and it carries on. You will get a notification when it is done.', buttons: ['Keep working', 'Quit anyway'], defaultId: 0, cancelId: 0, noLink: true })
+    if (choice === 0) {
+      e.preventDefault()
+      win.minimize()
+    }
+  })
   win.loadURL(ORIGIN + '/')
 }
 

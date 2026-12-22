@@ -2,25 +2,51 @@ import { FileArchive, Folder, Plus, Trash2 } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { isNative } from '../lib/platform'
 import { errorText } from '../lib/util'
-import { skillsFromFiles, skillsFromRepo, useSkills, type Found } from '../skills/skills'
+import { skillsFromFiles, skillsFromRepo, useSkills, type Found, type Skill } from '../skills/skills'
 import { Sheet, Spinner } from './bits'
 
+/** Folded by where they came from, since Asaf comes with many. */
 export function SkillsSection() {
   const { list, toggle, remove } = useSkills()
   const [adding, setAdding] = useState(false)
+  const [find, setFind] = useState('')
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const want = find.trim().toLowerCase()
+  const on = list.filter((s) => s.on)
+  const hits = want ? list.filter((s) => `${s.name} ${s.description} ${s.source}`.toLowerCase().includes(want)) : []
+  const sources = [...new Set(list.map((s) => s.source))]
+  const flip = async (s: Skill) => {
+    setBusy(s.id)
+    setError('')
+    try {
+      await toggle(s.id)
+    } catch (e) {
+      setError(errorText(e))
+    }
+    setBusy('')
+  }
+  const rows = (some: Skill[]) => (
+    <ul className="skills">{some.map((s) => (
+      <li key={s.id}>
+        <label><input type="checkbox" aria-label={s.name} title={s.description} checked={s.on} disabled={busy === s.id} onChange={() => void flip(s)} /><span><strong>{s.name}</strong><small>{s.description}</small>{s.files && <small>From {s.source}</small>}{s.repo && !s.files && <small>Downloads when you turn it on</small>}</span></label>
+        {s.files && <button className="icon" aria-label={`Remove ${s.name}`} title="Remove" onClick={() => confirm(`Remove the skill ${s.name}?`) && remove(s.id)}><Trash2 size={16} /></button>}
+      </li>
+    ))}</ul>
+  )
   return (
     <section>
       <h2>Skills</h2>
-      <p>Skills teach a model how to do a job your way. Skills made for Claude, ChatGPT and other assistants work here with every model. New chats, projects and video edits use the ones that are on.</p>
-      {!!list.length && (
-        <ul className="skills">{list.map((s) => (
-          <li key={s.id}>
-            <label><input type="checkbox" checked={s.on} onChange={() => toggle(s.id)} /><span><strong>{s.name}</strong><small>{s.description}</small><small>From {s.source}</small></span></label>
-            <button className="icon" aria-label={`Remove ${s.name}`} title="Remove" onClick={() => confirm(`Remove the skill ${s.name}?`) && remove(s.id)}><Trash2 size={16} /></button>
-          </li>
-        ))}</ul>
+      <p>Skills teach a model how to do a job your way. Skills made for Claude, ChatGPT and other assistants work here with every model. New chats, tasks, projects and video edits use the ones that are on. Each one adds a little to the cost of a request.</p>
+      <input type="search" aria-label="Find a skill" placeholder={`Find among ${list.length} skills`} value={find} onChange={(e) => setFind(e.target.value)} />
+      {error && <p className="err" role="alert">{error}</p>}
+      {want ? (hits.length ? rows(hits) : <p className="quiet">No skill matches that.</p>) : (
+        <div className="packs">
+          <details open><summary>Turned on <em>{on.length}</em></summary>{on.length ? rows(on) : <p className="quiet">None are on.</p>}</details>
+          {sources.map((src) => { const some = list.filter((s) => s.source === src && !s.on); return some.length ? <details key={src}><summary>{src} <em>{some.length}</em></summary>{rows(some)}</details> : null })}
+        </div>
       )}
-      <button className="secondary" onClick={() => setAdding(true)}><Plus size={16} /> Add skills</button>
+      <div className="row"><button className="secondary" onClick={() => setAdding(true)}><Plus size={16} /> Add skills</button><a className="text" href={`${import.meta.env.BASE_URL}skills/LICENSES.txt`} target="_blank" rel="noopener noreferrer">Licences</a></div>
       {adding && <AddSheet onClose={() => setAdding(false)} />}
     </section>
   )
