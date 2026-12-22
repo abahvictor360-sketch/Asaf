@@ -2,7 +2,7 @@
 
 One app for every AI. Add your own API key in **Settings**, then chat, build apps, and create images, video and audio with it. Runs on Windows, Mac, Linux, Android phones and tablets, iPhone, iPad, and in the browser.
 
-**[Website](https://abahvictor360-sketch.github.io/Asaf/)** · **[Downloads](https://abahvictor360-sketch.github.io/Asaf/download.html)**
+**[Website](https://abahvictor360-sketch.github.io/Asaf/)** · **[Downloads](https://abahvictor360-sketch.github.io/Asaf/download)**
 
 ## What it does
 
