@@ -7,8 +7,9 @@ android {
         applicationId "com.asaf.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        // Android only installs an update whose number is higher; the release workflow passes its run number.
+        versionCode((System.getenv("ASAF_BUILD") ?: "1").toInteger())
+        versionName new groovy.json.JsonSlurper().parse(file("../../package.json")).version
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,8 +17,20 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        // Your own key, from the release workflow's secrets. Without one the debug key is used.
+        own {
+            if (System.getenv("ASAF_KEYSTORE")) {
+                storeFile file(System.getenv("ASAF_KEYSTORE"))
+                storePassword System.getenv("ASAF_KEYSTORE_PASSWORD")
+                keyAlias "asaf"
+                keyPassword System.getenv("ASAF_KEYSTORE_PASSWORD")
+            }
+        }
+    }
     buildTypes {
         release {
+            signingConfig System.getenv("ASAF_KEYSTORE") ? signingConfigs.own : signingConfigs.debug
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }

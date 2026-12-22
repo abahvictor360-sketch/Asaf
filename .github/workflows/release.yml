@@ -1,0 +1,94 @@
+# Makes the files on the download page.
+# Push a tag such as v0.2.0 to publish them, or press "Run workflow" to only build and check them.
+name: Release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21, cache: gradle }
+      - run: npm ci && npm run build && npx cap sync android
+      - name: Build
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ASAF_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ASAF_BUILD: ${{ github.run_number }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/asaf.keystore"
+            export ASAF_KEYSTORE="$RUNNER_TEMP/asaf.keystore"
+          else
+            echo "::warning::No signing key is set, so people must uninstall Asaf before installing the next version. See the README."
+          fi
+          cd android && ./gradlew assembleRelease
+          mkdir -p ../out && cp app/build/outputs/apk/release/app-release.apk ../out/Asaf-android.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: Asaf-android, path: out/*, if-no-files-found: error }
+
+  ios:
+    # Checks that the iPhone and iPad app compiles. Installing it needs an Apple developer account.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci && npm run build && npx cap sync ios
+      - run: xcodebuild -project App.xcodeproj -scheme App -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+        working-directory: ios/App
+
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, app: release/win-unpacked/Asaf.exe }
+          - { os: macos-latest, app: release/mac-arm64/Asaf.app/Contents/MacOS/Asaf }
+          - { os: ubuntu-latest, app: release/linux-unpacked/asaf }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run desktop:package
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+      # Opens the packaged app and uses its folder, terminal and git.
+      - run: npm i --no-save playwright
+      - if: runner.os == 'Linux'
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          xvfb-run -a node e2e/desktop.mjs ${{ matrix.app }}
+      - if: runner.os != 'Linux'
+        run: node e2e/desktop.mjs ${{ matrix.app }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Asaf-${{ matrix.os }}
+          if-no-files-found: error
+          path: |
+            release/*.exe
+            release/*.dmg
+            release/*.AppImage
+            release/*.deb
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [android, ios, desktop]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: files, merge-multiple: true }
+      - run: gh release create "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" --title "Asaf ${GITHUB_REF_NAME#v}" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
